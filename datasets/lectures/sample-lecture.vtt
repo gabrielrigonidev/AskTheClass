@@ -1,0 +1,169 @@
+WEBVTT - Sample lecture: from words to vectors
+
+NOTE
+Synthetic lecture written for AskTheClass tests and demos.
+It is not a transcript of a real course.
+
+1
+00:00:01.000 --> 00:00:04.500 align:start position:10%
+<v Lecturer>Good morning, everyone. Today we are going to talk about
+
+2
+00:00:04.500 --> 00:00:08.000
+how computers represent the meaning of words.
+
+3
+00:00:08.500 --> 00:00:12.000
+Let's start with the simplest idea, which is one-hot encoding.
+
+4
+00:00:12.000 --> 00:00:16.500
+Every word in the vocabulary gets its own position in a very long vector,
+
+5
+00:00:16.500 --> 00:00:20.000
+and that position is set to one while all the others are zero.
+
+6
+00:00:20.500 --> 00:00:24.000
+The problem is that these vectors say nothing about similarity.
+
+7
+00:00:24.000 --> 00:00:28.500
+Hotel and motel are just as far apart as hotel and banana.
+
+8
+00:00:29.000 --> 00:00:33.000
+So we need a representation where similar words end up close together.
+
+9
+00:00:33.500 --> 00:00:37.000
+The key insight comes from linguistics, and it is called
+
+10
+00:00:37.000 --> 00:00:40.500
+the distributional hypothesis.
+
+11
+00:00:41.000 --> 00:00:45.500
+A word is characterized by the company it keeps.
+
+12
+00:00:45.500 --> 00:00:50.000
+If two words appear in the same contexts, they probably mean similar things.
+
+13
+00:00:50.500 --> 00:00:54.000
+Word2vec turns this idea into a training objective.
+
+14
+00:00:54.000 --> 00:00:58.500
+We slide a window over a large corpus of text, and for each center word
+
+15
+00:00:58.500 --> 00:01:02.500
+we try to predict the words that appear around it.
+
+16
+00:01:03.000 --> 00:01:07.000
+Each word has a dense vector of, say, three hundred numbers,
+
+17
+00:01:07.000 --> 00:01:11.000
+and training nudges those numbers so that the predictions get better.
+
+18
+00:01:11.500 --> 00:01:15.500
+After training, the vectors capture surprising regularities.
+
+19
+00:01:15.500 --> 00:01:20.500
+The classic example is that king minus man plus woman lands close to queen.
+
+20
+00:01:21.000 --> 00:01:25.000
+Now, how do we measure whether two vectors are close?
+
+21
+00:01:25.000 --> 00:01:29.500
+The usual choice is cosine similarity, which looks at the angle between them
+
+22
+00:01:29.500 --> 00:01:33.000
+and ignores their length.
+
+23
+00:01:33.500 --> 00:01:37.500
+A cosine of one means the vectors point in the same direction.
+
+24
+00:01:37.500 --> 00:01:41.500
+A cosine of zero means they are unrelated, at least in this space.
+
+25
+00:01:42.000 --> 00:01:46.000
+Here is a question that comes up every year in Q&amp;A.
+
+26
+00:01:46.000 --> 00:01:50.500
+What happens to a word like bank, which can mean a river bank
+
+27
+00:01:50.500 --> 00:01:54.000
+or a place where you keep your money?
+
+28
+00:01:54.500 --> 00:01:59.000
+With word2vec there is a single vector per word, so both meanings get mixed.
+
+29
+00:01:59.500 --> 00:02:04.000
+That limitation is one of the reasons contextual embeddings were developed.
+
+30
+00:02:04.500 --> 00:02:09.000
+Models like transformers produce a different vector for each occurrence
+
+31
+00:02:09.000 --> 00:02:13.000
+of a word, depending on the sentence around it.
+
+32
+00:02:13.500 --> 00:02:18.000
+We will spend the next two lectures on how those models work.
+
+33
+00:02:18.500 --> 00:02:23.000
+Before that, one practical note about evaluating embeddings.
+
+34
+00:02:23.000 --> 00:02:27.500
+Intrinsic evaluation tests the vectors directly, for example with analogy
+
+35
+00:02:27.500 --> 00:02:31.000
+or word similarity datasets.
+
+36
+00:02:31.500 --> 00:02:36.000
+Extrinsic evaluation plugs the vectors into a real task, like named entity recognition,
+
+37
+00:02:36.000 --> 00:02:40.000
+and checks whether the task gets better.
+
+38
+00:02:40.500 --> 00:02:44.500
+Extrinsic results are what you actually care about, but they are slower to measure.
+
+39
+00:02:45.000 --> 00:02:49.000
+For the homework, you will train a small word2vec model yourselves
+
+40
+00:02:49.000 --> 00:02:53.000
+and look at the nearest neighbors of a few words.
+
+41
+00:02:53.500 --> 00:02:57.000
+That's all for today. See you on Thursday.
