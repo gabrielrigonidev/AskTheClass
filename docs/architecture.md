@@ -1,0 +1,432 @@
+# AskTheClass: MVP architecture and code plan
+
+Last updated: 2026-12-15. Work rules and build commands live in [`CLAUDE.md`](../CLAUDE.md); decisions are recorded in [`docs/adr/`](adr/).
+
+## Overview and MVP scope
+
+The MVP is a Spring Boot backend that replays a recorded lecture as if it were live and answers student questions using only what the lecturer has already said, citing the minute it was said. Lecture language: English. Implementation language: Java, with no Python services.
+
+**In the MVP**
+
+- Replay of a lecture from a `.vtt` caption file at a configurable speed (1x, 10x).
+- Ingestion of caption segments, grouping into chunks and embedding generation.
+- Questions answered with RAG, streamed over SSE, with timestamp citations.
+- Automatic summary of every 10-minute block of the lecture.
+- An evaluation set with retrieval metrics, run as a test.
+
+**Out of the MVP**
+
+- Live audio and transcription (V3).
+- Lecturer dashboard with question clustering and intent classification (V2).
+- Real authentication: the student is identified by an `X-Student-Id` header.
+- Frontend: the API is exercised with `.http` files and an optional minimal HTML client.
+
+## Stack and dependencies
+
+A single Maven project on Spring Boot. Versions below were the latest stable releases when the project was generated.
+
+| Layer | Choice | Role in the project |
+| --- | --- | --- |
+| Language | Java 25 (LTS) | Records, virtual threads, pattern matching |
+| Framework | Spring Boot 4.2 (Web MVC, Validation, Actuator) | REST API, SSE, health checks |
+| Modularity | Spring Modulith 2.2 (core + `spring-modulith-starter-jdbc` for the event publication registry) | Module boundaries verified in tests, events between modules |
+| AI | Spring AI 2.1 (OpenAI starter; Ollama starter for the `local` profile), added in milestone 3 | Chat, embeddings, provider abstraction |
+| Database | PostgreSQL 18 + pgvector extension | Relational data and vector search in one place |
+| Data access | Spring Data JDBC + `JdbcClient` for vector queries | Simpler than JPA for `vector` types |
+| Migrations | Flyway | Versioned schema |
+| Tokenization | JTokkit 1.1, added in milestone 2 | Count tokens to size chunks and estimate cost |
+| Captions | Own `.vtt` parser (one small class) | Avoids a dependency for a simple format |
+| Tests | JUnit 5, AssertJ, Testcontainers (`pgvector/pgvector` image) | Integration tests against a real database |
+| Observability | Micrometer + Actuator | LLM call latency, tokens spent |
+| Local infra | Docker Compose | Postgres with pgvector (Ollama optional) |
+
+Data access decision: JDBC instead of JPA because the RAG queries use pgvector operators (`<=>`), which read more clearly in plain SQL.
+
+## Repository layout and packages
+
+Packages are organized by business module, not by technical layer: each module exposes a small API and hides the rest in `internal`. Spring Modulith fails the build if a module reaches into another module's `internal` package.
+
+```text
+AskTheClass/
+├── CLAUDE.md                   # work rules and commands
+├── docker-compose.yml          # postgres + pgvector (ollama optional)
+├── docker/postgres/init/       # init script: creates the asktheclass_local database
+├── pom.xml
+├── README.md
+├── docs/
+│   ├── adr/                    # architecture decisions (0001-java-only.md, ...)
+│   └── architecture.md         # this document
+├── notebooks/                  # Jupyter (Python): exploration and analysis, outside the runtime
+│   ├── README.md
+│   ├── requirements.txt
+│   └── 01_chunking.ipynb ...
+├── http/                       # .http requests to exercise the API
+├── datasets/
+│   ├── lectures/               # .vtt files of the test lectures
+│   └── eval/                   # questions with the correct span annotated
+└── src/
+    ├── main/java/com/asktheclass/
+    │   ├── AskTheClassApplication.java
+    │   ├── lecture/            # lecture: registration, status, lecture clock
+    │   ├── simulator/          # .vtt replay at real pace
+    │   ├── ingestion/          # segments -> chunks
+    │   ├── retrieval/          # embeddings + vector search
+    │   ├── summary/            # per-block summaries
+    │   ├── qa/                 # questions, prompt, streaming
+    │   └── shared/             # common types (LectureId, Millis), AI config, properties
+    ├── main/resources/
+    │   ├── application.yml
+    │   ├── application-local.yml
+    │   ├── db/migration/       # V1__lecture.sql, V2__event_publication.sql, ...
+    │   └── prompts/            # qa-system.st, block-summary.st
+    └── test/java/com/asktheclass/
+        ├── ModularityTest.java
+        ├── <module>/           # tests per module
+        └── eval/               # RetrievalEvaluationTest
+```
+
+Every module has the same internal shape:
+
+- `lecture/LectureService.java`: the module's public API (what other modules may call).
+- `lecture/LectureStarted.java`: events published by the module, as records.
+- `lecture/internal/`: repositories, controllers, implementations.
+
+Prompts live in `.st` files (Spring AI templates), outside the Java code: a prompt can be tuned without recompiling, and its changes are versioned clearly.
+
+### The notebooks folder
+
+`notebooks/` holds Python Jupyter notebooks for exploring and measuring; they are not part of the running system. They read the same files in `datasets/` and, when needed, the same Postgres.
+
+| Notebook | What it investigates | Related milestone |
+| --- | --- | --- |
+| `01_chunking.ipynb` | Chunk size and overlap; token distribution in a real lecture | 2. Simulated lecture |
+| `02_embeddings.ipynb` | 2D projection (UMAP or t-SNE) of the embeddings, colored by lecture minute | 3. Vector search |
+| `03_retrieval_eval.ipynb` | hit@k and MRR charts across configurations; calibration of `max-distance` | 6. Evaluation and README |
+| `04_prompts.ipynb` | Experiments with the QA and summary prompts before fixing the `.st` files | 4 and 5 |
+| `05_question_clustering.ipynb` | Prototype of question clustering for the lecturer dashboard | V2 |
+
+Folder rules:
+
+- Dependencies in `notebooks/requirements.txt`; `notebooks/README.md` explains how to create the environment and run.
+- The key comes from `OPENAI_API_KEY`, never written in a cell.
+- Outputs are kept only in final notebooks, which GitHub renders; drafts go through `nbstripout` before commit.
+- Conclusions do not stay locked in a notebook: they become a parameter, an ADR or a chart in the README.
+
+## Modules, responsibilities and main classes
+
+Six business modules plus `shared`. Modules talk through a small public API or through events; no module reads or writes another module's tables.
+
+### lecture
+
+Owns the lecture lifecycle and the lecture clock, the current position in milliseconds.
+
+- `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start()` and `finish()`, moves the clock with `advanceTo(lectureId, positionMs)` and exposes `currentPositionMs(lectureId)`.
+- `LectureClock`: in-memory cache of the position of each live lecture, written through to `lecture.position_ms`. After a restart the position is read back from the table.
+- Events: `LectureStarted`, `LectureFinished`.
+
+### simulator
+
+Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
+
+- `VttParser`: reads the file and returns `List<CaptionCue>` (start, end, text); merges cues broken mid-sentence.
+- `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), waiting the gap between cues divided by the speed factor. When the file ends it calls `SegmentIngestionService.flush(lectureId)` and then `LectureService.finish(lectureId)`.
+- `ReplayPacer`: the waiting abstraction. Production sleeps; tests use an instant pacer, so a whole `.vtt` replays without `sleep`.
+- `ReplayController`: `POST /lectures/{id}/simulate?speed=10` calls `LectureService.start()` and starts the replayer.
+
+### ingestion
+
+Receives segments, stores the raw text and closes chunks.
+
+- `SegmentIngestionService`: public API.
+  - `ingest(lectureId, segment)`: persists the segment, calls `LectureService.advanceTo(lectureId, segment.endMs)` and hands the text to the chunker.
+  - `flush(lectureId)`: closes the open chunk at the end of the lecture.
+  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range (used by qa for recent speech).
+  - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary).
+- `Chunker`: accumulates sentences up to about 250 tokens (counted with JTokkit), closes the chunk at a sentence end and repeats the last sentence in the next chunk as overlap. The open buffer lives in memory (see open points).
+- `SentenceSplitter`: splits text into sentences (the JDK's `BreakIterator`, no extra dependency).
+- Event: `ChunkCreated(chunkId, lectureId, seq, startMs, endMs, text)`. The chunk row is persisted in the same transaction that publishes the event.
+
+### retrieval
+
+Embeddings and vector search. The core of the RAG and the main place where NLP is applied. Owns the `chunk_embedding` table, filled from the `ChunkCreated` payload, so it never reads ingestion's tables.
+
+- `ChunkIndexer`: listens to `ChunkCreated`; if the chunk is not indexed yet, generates the embedding with Spring AI's `EmbeddingModel` and inserts it with `ON CONFLICT DO NOTHING`.
+- `ChunkSearch`: public API.
+  - `indexedUpToMs(lectureId)`: end of the latest indexed chunk.
+  - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional recent-speech text. Embeds the question and the recent speech in one batched call, queries stored chunks with `ORDER BY embedding <=> :q` and `end_ms <= :upToMs`, scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the best `k` plus the question embedding.
+- `RetrievedChunk`: record with id (empty for the virtual candidate), text, timestamps, distance and source (`STORED` or `RECENT`).
+
+### summary
+
+Incremental summary per 10-minute block.
+
+- `BlockSummaryTrigger`: listens to `ChunkCreated`; when a chunk crosses a block boundary, summarizes the block that just ended. On `LectureFinished`, summarizes the partial last block. It reads block chunks through `SegmentIngestionService.chunksBetween`.
+- `BlockSummarizer`: checks whether the block summary already exists before calling the model, builds the prompt from the block's chunks, calls the `ChatClient` and inserts with `ON CONFLICT DO NOTHING`.
+- `SummaryService`: public API to list the summaries of a lecture.
+- Event: `BlockSummarized`.
+
+### qa
+
+Student questions and streamed answers.
+
+- `QuestionController`: `POST` registers the question; `GET` opens the SSE stream of the answer.
+- `QuestionService`:
+  1. On `POST`, reads `LectureService.currentPositionMs` once and stores it as `asked_at_ms`; that is the position the answer uses, however late the stream is opened.
+  2. Starts answer generation on a virtual thread and returns the `questionId`.
+  3. Recent speech: text between `ChunkSearch.indexedUpToMs` and `asked_at_ms`, read with `SegmentIngestionService.textBetween` and capped at `retrieval.recent-max-tokens`, keeping the newest part. It covers the open chunk and chunks not yet embedded, so a question about what was just said still finds it.
+  4. Calls `ChunkSearch.search`. With no candidate under `max-distance`, the answer is the fixed "not covered yet" message and **the chat model is not called**.
+  5. Otherwise builds the prompt, streams the model output and, at the end, stores the answer, citations and token counts in `question`.
+- `PromptBuilder`: numbers the candidates as `[C1]`, `[C2]` and tells the model to cite only those ids and to say when the lecture has not covered the subject yet.
+- `CitationResolver`: turns `[C2]` in the answer into a timestamp (`00:42:10`) and a link to the span; drops ids that were not in the prompt.
+- `AnswerStreamer`: turns the `Flux<String>` from `ChatClient.stream()` into SSE events (`token`, `citations`, `done`). A replaying sink keeps the in-progress answer in memory, so a client that reconnects mid-answer gets it from the start without a second model call. Once the answer is stored, the stream is served from the database.
+
+### shared
+
+- Value types: `LectureId`, `StudentId`, `Millis` (records with validation).
+- `AskTheClassProperties`: `@ConfigurationProperties("asktheclass")`, validated at startup.
+- `AiConfiguration`: `ChatClient` beans with default options (model, low temperature) and a token-logging advisor.
+- `TokenCounter`: facade over JTokkit, used by the chunker and the cost metrics.
+
+## Data model and Flyway migrations
+
+One migration per table, each table owned by exactly one module. Migrations are numbered in the order the milestones need them. The vector size is the Flyway placeholder `${embedding_dimensions}`: 1536 by default (`text-embedding-3-small`). Changing the embedding model requires a new migration and a reindex.
+
+| Migration | Table | Owner | Main columns | Milestone |
+| --- | --- | --- | --- | --- |
+| `V1__lecture.sql` | `lecture` | lecture | `id uuid`, `title`, `source_url`, `status`, `position_ms`, `created_at`, `started_at`, `finished_at` | 1 |
+| `V2__event_publication.sql` | `event_publication` | Spring Modulith | Schema shipped with `spring-modulith-events-jdbc` for PostgreSQL | 2 |
+| `V3__transcript_segment.sql` | `transcript_segment` | ingestion | `id`, `lecture_id`, `start_ms`, `end_ms`, `text` | 2 |
+| `V4__chunk.sql` | `chunk` | ingestion | `id`, `lecture_id`, `seq`, `start_ms`, `end_ms`, `text`, `token_count` | 2 |
+| `V5__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
+| `V6__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `prompt_tokens`, `completion_tokens` | 4 |
+| `V7__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model` | 5 |
+
+`question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
+
+Indexes:
+
+- `chunk(lecture_id, seq)` unique, and `transcript_segment(lecture_id, end_ms)`.
+- `chunk_embedding(lecture_id, end_ms)`: the RAG filter by lecture and position.
+- HNSW on `chunk_embedding.embedding` with `vector_cosine_ops`: similarity search.
+- `block_summary(lecture_id, block_index)` unique: no duplicate summary if the event arrives twice.
+
+Watch out for HNSW: with a very selective filter (one lecture among many), the index can return fewer than k rows. With few lectures in the MVP this does not show up; it is listed under open points.
+
+`question.embedding` and the token counters are stored from the MVP on. In V2, question clustering and the cost report use this data without a new migration.
+
+## REST API and SSE
+
+Seven endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
+
+| Method | Route | Module | What it does |
+| --- | --- | --- | --- |
+| POST | `/lectures` | lecture | Creates the lecture (`title`, `sourceUrl`) and returns its id |
+| GET | `/lectures/{id}` | lecture | Status and current position of the lecture |
+| POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart |
+| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3) |
+| GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
+| POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header), fixes `asked_at_ms`, starts the answer and returns `questionId` |
+| GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
+
+The SSE stream emits three event types:
+
+- `token`: a piece of the answer text, as the model generates it.
+- `citations`: at the end, the cited spans with `startMs`, `endMs` and the formatted timestamp.
+- `done`: closes the stream with the token totals of the call.
+
+Separating the question `POST` from the stream `GET` lets a client reconnect without resending the question, and lets each part be tested on its own. The answer is generated once per question, whether zero, one or many clients open the stream.
+
+## Main flows and events
+
+Two independent flows meet in the database: ingestion stores chunks with embeddings, and a question only searches chunks the lecture clock has already passed.
+
+```mermaid
+flowchart LR
+    subgraph Ingestion
+        R[LectureReplayer] -->|cue at end time| S[SegmentIngestionService]
+        S -->|advanceTo| L[LectureService]
+        S --> C[Chunker]
+        C -->|ChunkCreated| I[ChunkIndexer]
+        C -->|ChunkCreated| B[BlockSummaryTrigger]
+        I --> E[(chunk_embedding)]
+    end
+    subgraph Question
+        P[POST /questions] -->|asked_at_ms| Q[QuestionService]
+        Q -->|recent speech| S
+        Q -->|search up to asked_at_ms| K[ChunkSearch]
+        K --> E
+        Q --> PB[PromptBuilder] --> M[ChatClient.stream] --> A[AnswerStreamer] -->|token, citations, done| G[GET /stream]
+    end
+```
+
+In ingestion, the `ChunkCreated` consumers run asynchronously (`@ApplicationModuleListener`), so a slow OpenAI call never delays the replay. In the question flow, the vector search is the step that enforces the core domain rule.
+
+The same flows in text:
+
+1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file: `flush` → `LectureService.finish` → `LectureFinished`.
+2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` → `AnswerStreamer` emits `token`, `citations` and `done` over SSE → question and answer stored in `question`.
+
+| Event | Published by | Consumed by |
+| --- | --- | --- |
+| `LectureStarted` | lecture | none in the MVP; hook for notifications in V2 |
+| `ChunkCreated` | ingestion | retrieval (embedding), summary (block boundary check) |
+| `BlockSummarized` | summary | none in the MVP; basis for notifying students in V2 |
+| `LectureFinished` | lecture | summary (summarizes the partial last block) |
+
+## Configuration and profiles
+
+Three profiles cover the project's uses. The OpenAI key comes only from the `OPENAI_API_KEY` environment variable, never from the repository.
+
+| Profile | Chat | Embeddings | Database | Use |
+| --- | --- | --- | --- | --- |
+| default | OpenAI, low-cost model (e.g. `gpt-6-luna`) | `text-embedding-3-small` | `asktheclass` | Development and demo |
+| `local` | Ollama, small open model | Ollama, open embedding model | `asktheclass_local` | Run with no key and no cost |
+| `test` | Deterministic stub | Deterministic stub | Testcontainers | Automated tests, no network |
+
+The `local` profile uses its own database because the vector size changes with the Ollama model and cannot share a schema created with 1536 dimensions. The Docker Compose init script creates both databases.
+
+Own properties, in an `@ConfigurationProperties("asktheclass")` validated at startup:
+
+```yaml
+asktheclass:
+  ai:
+    embedding-dimensions: 1536   # also feeds the Flyway placeholder
+  chunking:
+    target-tokens: 250
+    overlap-sentences: 1
+  retrieval:
+    top-k: 5
+    max-distance: 0.6            # candidates above this distance are dropped; calibrate in notebook 03
+    recent-max-tokens: 600       # cap for the recent-speech candidate
+  summary:
+    block-minutes: 10
+  simulator:
+    default-speed: 1.0
+```
+
+Set a monthly spending limit in the OpenAI dashboard before the first real call.
+
+## Testing and evaluation strategy
+
+Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on demand, outside the normal build.
+
+| Level | What it covers | Tools | Runs in CI |
+| --- | --- | --- | --- |
+| Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver` | JUnit, AssertJ | Yes |
+| Modularity | No module touches another's `internal`; generates the module documentation | Spring Modulith `ApplicationModules.verify()` | Yes |
+| Integration | Ingestion → chunk → embedding → search, with real Postgres and stub models | Testcontainers (`pgvector/pgvector`), Modulith `Scenario` for events | Yes |
+| Evaluation | Retrieval and answer quality on a real lecture | `RetrievalEvaluationTest` tagged `eval`, real key | No, manual |
+
+**Tests worth showcasing in the README**
+
+- The RAG never uses a span the lecturer has not said yet (filter `end_ms <= asked_at_ms`, cues delivered at their end time).
+- A question about something said seconds ago is answered from recent speech, before its chunk is closed or embedded.
+- An answer only cites ids that were in the prompt; an id invented by the model is dropped by `CitationResolver`.
+- A question about a topic not covered yet returns the "not covered yet" message without calling the chat model.
+- Reconnecting to the stream mid-answer or after it ends does not call the model again.
+- A `ChunkCreated` event delivered twice creates no duplicate embedding or summary.
+
+**Evaluation set**
+
+- `datasets/eval/<lecture>.json` with 20 to 30 items: question, the lecture position at which it is asked, and the time range of the correct answer.
+- Metrics: hit@k (the correct span is among the k retrieved) and MRR (mean reciprocal rank of the correct span).
+- The test writes its results to `docs/eval-results.md`, so every change to chunking or `top-k` shows up as a before/after in the Git history.
+- Suggested comparison for the README: chunks of 150, 250 and 400 tokens, with and without overlap.
+
+## Implementation roadmap
+
+Six milestones in sequence; each ends with something demonstrable and a tagged commit. AI only enters in milestone 3, after the data flow is tested.
+
+1. **Skeleton**: generated project, `docker-compose` with pgvector (two databases), Flyway with `V1`, `ModularityTest` passing, CI on GitHub Actions.
+   - Done when: `./mvnw verify` passes in CI with Testcontainers.
+2. **Simulated lecture, no AI**: `lecture`, `simulator` and `ingestion`: `.vtt` parser, replay with speed and `ReplayPacer`, lecture clock persisted in `lecture.position_ms`, chunker with token counting, Modulith event registry (`V2`).
+   - Done when: a real `.vtt` becomes chunks in the database with correct timestamps, in an integration test.
+3. **Vector search**: `retrieval`: Spring AI dependencies, `chunk_embedding`, HNSW index, `ChunkSearch` with the position filter and the recent-speech candidate.
+   - Done when: a test proves a future span is never returned, and that recent speech is.
+4. **Questions with RAG**: `qa`: prompt with numbered candidates, SSE streaming, timestamp citations, "not covered yet" short-circuit, reconnect without a second model call.
+   - Done when: a question sent from an `.http` file gets a streamed answer with clickable citations.
+5. **Block summaries**: `summary`: trigger on 10-minute boundaries and a final summary on `LectureFinished`.
+   - Done when: a 1-hour lecture at 10x produces 6 summaries.
+6. **Evaluation and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, ADRs and a demo GIF.
+   - Done when: the README shows the hit@k and MRR table and the steps to run with and without a key.
+
+## Recorded decisions and open points
+
+Each decision below is a short ADR in `docs/adr/`. Open points do not block the start.
+
+| ADR | Decision | Reason |
+| --- | --- | --- |
+| [0001](adr/0001-java-only.md) | Everything in Java, no Python service | Focus on backend with applied AI; classic NLP comes later if needed |
+| [0002](adr/0002-modular-monolith.md) | Modular monolith with Spring Modulith | Clear boundaries without the operational cost of microservices |
+| [0003](adr/0003-in-memory-events.md) | Spring in-memory events in the MVP, no Kafka | One process; Modulith records unprocessed events and allows switching to Kafka later |
+| [0004](adr/0004-own-chunk-tables.md) | Own chunk tables instead of Spring AI's `PgVectorStore`, split by owner (`chunk` in ingestion, `chunk_embedding` in retrieval) | Control of the schema and of the lecture-position filter, the core domain rule; each table has one owner |
+| [0005](adr/0005-vtt-simulated-lecture.md) | `.vtt` captions simulate the live lecture | Test real time without transcription cost |
+| [0006](adr/0006-grounded-cited-answers.md) | Answers only from retrieved spans, citations mandatory | Less hallucination; the student can verify the answer |
+| [0007](adr/0007-notebooks-exploration-only.md) | Python Jupyter notebooks only for exploration and analysis, in `notebooks/` | Uses Python's NLP tooling to measure and decide without putting Python in the runtime (keeps ADR 0001) |
+
+**Open points**
+
+- [ ] Choose the dataset lecture: Stanford CS224N or MIT OCW, checking the caption license. YouTube auto-captions repeat each line across consecutive cues ("rolling" captions); using them requires de-duplication in `VttParser`. Human-made captions avoid the problem.
+- [ ] Vector search with a selective filter: if HNSW returns fewer than k spans once many lectures are stored, evaluate exact search per lecture or pgvector's iterative index scans.
+- [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? Measure with the evaluation set.
+- [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
+- [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
+- [ ] Global questions ("what have we covered so far?") do poorly with top-k chunks: consider sending the closed block summaries as extra context.
+- [ ] The chunker's open buffer lives in memory and is lost on restart; acceptable in the MVP, or rebuild it from `transcript_segment` at startup.
+
+## References
+
+Official documentation of the project's libraries and the base reading for the LLM and NLP concepts it applies.
+
+### Libraries and tools
+
+| Item | Reference | Where it is used |
+| --- | --- | --- |
+| Spring Boot | [Documentation](https://docs.spring.io/spring-boot/) · [Spring Initializr](https://start.spring.io) | Project base, Web MVC, SSE, Actuator |
+| Spring AI | [Reference guide](https://docs.spring.io/spring-ai/reference/) | `ChatClient`, `EmbeddingModel`, prompt templates, OpenAI and Ollama starters |
+| Spring Modulith | [Reference guide](https://docs.spring.io/spring-modulith/reference/) | Module boundaries, events, `Scenario` in tests |
+| pgvector | [Repository and documentation](https://github.com/pgvector/pgvector) | `vector` type, `<=>` operator, HNSW index |
+| PostgreSQL full-text search | [Documentation](https://www.postgresql.org/docs/current/textsearch.html) | Hybrid search (open point) |
+| Flyway | [Repository](https://github.com/flyway/flyway) | Schema migrations |
+| JTokkit | [Repository](https://github.com/knuddelsgmbh/jtokkit) | Token counting in the chunker and cost metrics |
+| Testcontainers | [PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/) | Integration tests with the `pgvector/pgvector` image |
+| OpenAI API | [Embeddings guide](https://platform.openai.com/docs/guides/embeddings) · [Pricing](https://developers.openai.com/api/docs/pricing) | Chat and `text-embedding-3-small` |
+| Ollama | [Site](https://ollama.com) | Local models in the `local` profile |
+| WebVTT | [W3C specification](https://www.w3.org/TR/webvtt1/) | Caption format read by `VttParser` |
+| Server-Sent Events | [HTML specification](https://html.spec.whatwg.org/multipage/server-sent-events.html) | Answer stream |
+| Problem Details | [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) | API error format |
+
+### Topic guides per technology
+
+Pages specific to RAG, embeddings and vector search in Spring and PostgreSQL, in the order the roadmap uses them.
+
+| Technology | Guide | Milestone |
+| --- | --- | --- |
+| Spring Boot | [Testcontainers in Spring Boot](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html) | 1. Skeleton |
+| Spring Modulith | [Events between modules](https://docs.spring.io/spring-modulith/reference/events.html) | 2. Simulated lecture |
+| Spring AI | [Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html) | 3. Vector search |
+| Spring AI | [PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html) | 3. Vector search (comparison with the own tables of ADR 0004) |
+| PostgreSQL / pgvector | [HNSW](https://github.com/pgvector/pgvector#hnsw) · [Filtering](https://github.com/pgvector/pgvector#filtering) · [Iterative Index Scans](https://github.com/pgvector/pgvector#iterative-index-scans) | 3. Vector search, filter by lecture and position |
+| PostgreSQL / pgvector | [Hybrid Search](https://github.com/pgvector/pgvector#hybrid-search) | Open point: hybrid search |
+| Spring AI | [Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) | 4. Questions with RAG |
+| Spring AI | [ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html) (includes `stream()`) | 4. Questions with RAG |
+| Spring Framework | [Async requests and SSE in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) | 4. Answer stream |
+
+### LLM and NLP concepts
+
+| Concept | Base reading | Where it applies |
+| --- | --- | --- |
+| Transformers and attention | [Vaswani et al., 2017: Attention Is All You Need](https://arxiv.org/abs/1706.03762) | Architecture of the chat and embedding models used |
+| Sentence embeddings | [Reimers and Gurevych, 2019: Sentence-BERT](https://arxiv.org/abs/1908.10084) | Why similar spans end up close in vector space |
+| RAG (Retrieval-Augmented Generation) | [Lewis et al., 2020](https://arxiv.org/abs/2005.11401) | Question flow: retrieve spans, then generate |
+| Approximate search with HNSW | [Malkov and Yashunin, 2016](https://arxiv.org/abs/1603.09320) | pgvector's vector index and its limit with filters |
+| Position of spans in the prompt | [Liu et al., 2023: Lost in the Middle](https://arxiv.org/abs/2307.03172) | Order of candidates in `PromptBuilder` and choice of `top-k` |
+| RAG evaluation | [Es et al., 2023: RAGAS](https://arxiv.org/abs/2309.15217) | Ideas to measure answer faithfulness beyond hit@k and MRR |
+| Prompt engineering | [Anthropic guide](https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview) | System prompt of the QA and block summary |
+
+### Lecture sources for the dataset
+
+- [Stanford CS224N: Natural Language Processing with Deep Learning](https://web.stanford.edu/class/cs224n/)
+- [MIT OpenCourseWare](https://ocw.mit.edu)
+
+Check the license of each video and caption before committing a `.vtt` to the repository.
