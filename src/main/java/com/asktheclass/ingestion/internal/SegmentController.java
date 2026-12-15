@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Entry point for segments that come from outside the simulator (real audio in V3). The
- * first segment starts a lecture that has not started yet.
+ * first segment starts a lecture that has not started yet, and the client finishes it.
  */
 @RestController
 class SegmentController {
@@ -39,6 +39,15 @@ class SegmentController {
 		LectureId lectureId = LectureId.of(id);
 		lectures.startIfCreated(lectureId);
 		ingestion.ingest(lectureId, new Segment(request.startMs(), request.endMs(), request.text()));
+		return ResponseEntity.noContent().build();
+	}
+
+	/**
+	 * Ends a lecture fed through this API: closes its open chunk and finishes it.
+	 */
+	@PostMapping("/lectures/{id}/finish")
+	ResponseEntity<Void> finish(@PathVariable UUID id) {
+		ingestion.finish(LectureId.of(id));
 		return ResponseEntity.noContent().build();
 	}
 

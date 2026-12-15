@@ -9,6 +9,7 @@ import com.asktheclass.lecture.internal.LectureRepository;
 import com.asktheclass.shared.LectureId;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -71,6 +72,15 @@ public class LectureService {
 			case LIVE -> lecture;
 			case FINISHED -> throw new LectureStateException("Lecture " + id + " has already finished");
 		};
+	}
+
+	/**
+	 * Locks the row of a live lecture until the caller's transaction ends, which serializes
+	 * the caller with every other writer of the lecture.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Lecture lockLive(LectureId id) {
+		return requireLive(lockForUpdate(id));
 	}
 
 	@Transactional

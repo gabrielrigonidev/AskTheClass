@@ -53,11 +53,15 @@ public class SegmentIngestionService {
 	}
 
 	/**
-	 * Closes the open chunk of a lecture, at the end of the lecture.
+	 * Ends the transcript of a live lecture: closes the open chunk and finishes the lecture
+	 * in one transaction. The lecture row is locked first, so segments still arriving wait
+	 * and are then rejected.
 	 */
 	@Transactional
-	public void flush(LectureId lectureId) {
+	public void finish(LectureId lectureId) {
+		lectures.lockLive(lectureId);
 		store(lectureId, chunker.flush(lectureId));
+		lectures.finish(lectureId);
 	}
 
 	private void store(LectureId lectureId, List<ClosedChunk> closed) {

@@ -7,7 +7,6 @@ import java.util.List;
 
 import com.asktheclass.ingestion.Segment;
 import com.asktheclass.ingestion.SegmentIngestionService;
-import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
 import com.asktheclass.simulator.ReplayPacer;
 import org.slf4j.Logger;
@@ -19,8 +18,9 @@ import org.springframework.stereotype.Component;
  * <p>
  * Each cue is delivered at its end time, divided by the speed factor: its text only
  * exists once it has been spoken. Delivery times are computed from the replay start, so
- * processing time does not accumulate as drift. After the last cue the open chunk is
- * flushed and the lecture finishes.
+ * processing time does not accumulate as drift. After the last cue the lecture finishes.
+ * If a delivery fails, the lecture finishes where the replay stopped: students keep what
+ * was said, and the lecture does not stay live with no one feeding it.
  */
 @Component
 class LectureReplayer {
@@ -29,15 +29,12 @@ class LectureReplayer {
 
 	private final SegmentIngestionService ingestion;
 
-	private final LectureService lectures;
-
 	private final ReplayPacer pacer;
 
 	private final Clock clock;
 
-	LectureReplayer(SegmentIngestionService ingestion, LectureService lectures, ReplayPacer pacer, Clock clock) {
+	LectureReplayer(SegmentIngestionService ingestion, ReplayPacer pacer, Clock clock) {
 		this.ingestion = ingestion;
-		this.lectures = lectures;
 		this.pacer = pacer;
 		this.clock = clock;
 	}
@@ -60,16 +57,22 @@ class LectureReplayer {
 				pacer.awaitUntil(startedAt.plusNanos((long) (cue.endMs() * 1_000_000d / speed)));
 				ingestion.ingest(lectureId, new Segment(cue.startMs(), cue.endMs(), cue.text()));
 			}
-			ingestion.flush(lectureId);
-			lectures.finish(lectureId);
-			log.info("Replay of lecture {} finished", lectureId);
 		}
 		catch (InterruptedException ex) {
+			// Only an explicit interrupt gets here; the lecture is left LIVE, as after a restart.
 			Thread.currentThread().interrupt();
 			log.warn("Replay of lecture {} interrupted; the lecture stays LIVE", lectureId);
+			return;
 		}
 		catch (RuntimeException ex) {
-			log.error("Replay of lecture {} failed; the lecture stays LIVE", lectureId, ex);
+			log.error("Replay of lecture {} failed; finishing the lecture where it stopped", lectureId, ex);
+		}
+		try {
+			ingestion.finish(lectureId);
+			log.info("Lecture {} finished", lectureId);
+		}
+		catch (RuntimeException ex) {
+			log.error("Could not finish lecture {}; it stays LIVE", lectureId, ex);
 		}
 	}
 
