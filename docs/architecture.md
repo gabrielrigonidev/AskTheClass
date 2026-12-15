@@ -32,7 +32,7 @@ A single Maven project on Spring Boot. Versions below were the latest stable rel
 | Modularity | Spring Modulith 2.2 (core + `spring-modulith-starter-jdbc` for the event publication registry) | Module boundaries verified in tests, events between modules |
 | AI | Spring AI 2.1 (OpenAI starter; Ollama starter for the `local` profile), added in milestone 3 | Chat, embeddings, provider abstraction |
 | Database | PostgreSQL 18 + pgvector extension | Relational data and vector search in one place |
-| Data access | Spring Data JDBC + `JdbcClient` for vector queries | Simpler than JPA for `vector` types |
+| Data access | Spring Data JDBC starter; repositories written with `JdbcClient` | Plain SQL, simpler than JPA for `vector` types |
 | Migrations | Flyway | Versioned schema |
 | Tokenization | JTokkit 1.1, added in milestone 2 | Count tokens to size chunks and estimate cost |
 | Captions | Own `.vtt` parser (one small class) | Avoids a dependency for a simple format |
@@ -120,29 +120,29 @@ Six business modules plus `shared`. Modules talk through a small public API or t
 
 Owns the lecture lifecycle and the lecture clock, the current position in milliseconds.
 
-- `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start()` and `finish()`, moves the clock with `advanceTo(lectureId, positionMs)` and exposes `currentPositionMs(lectureId)`.
-- `LectureClock`: in-memory cache of the position of each live lecture, written through to `lecture.position_ms`. After a restart the position is read back from the table.
+- `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start()`, `startIfCreated()` and `finish()`, moves the clock forward with `advanceTo(lectureId, positionMs)` and exposes `currentPositionMs(lectureId)`.
+- The clock is the `lecture.position_ms` column, with no in-memory copy: it survives a restart, and reading it is one primary-key lookup per question. Every change reads the row with `SELECT ... FOR UPDATE`, so writers of the same lecture are serialized until commit. The clock never moves backwards.
 - Events: `LectureStarted`, `LectureFinished`.
 
 ### simulator
 
 Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
 
-- `VttParser`: reads the file and returns `List<CaptionCue>` (start, end, text); merges cues broken mid-sentence.
-- `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), waiting the gap between cues divided by the speed factor. When the file ends it calls `SegmentIngestionService.flush(lectureId)` and then `LectureService.finish(lectureId)`.
-- `ReplayPacer`: the waiting abstraction. Production sleeps; tests use an instant pacer, so a whole `.vtt` replays without `sleep`.
-- `ReplayController`: `POST /lectures/{id}/simulate?speed=10` calls `LectureService.start()` and starts the replayer.
+- `VttParser`: reads the file and returns `List<CaptionCue>` (start, end, text). Skips `NOTE`, `STYLE` and `REGION` blocks, removes markup and non-speech annotations (`[INAUDIBLE]`, `[LAUGHTER]`) and decodes entities. Speaker labels (`AUDIENCE:`) are kept, because questions from the room are part of the lecture. It does not merge cues broken mid-sentence: the chunker joins sentences across segments.
+- `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), in order of end time. Delivery times are computed from the replay start divided by the speed factor, so processing time does not accumulate as drift. When the file ends it calls `SegmentIngestionService.flush(lectureId)` and then `LectureService.finish(lectureId)`. If the replay fails, the lecture stays `LIVE` and the error is logged.
+- `ReplayPacer`: `awaitUntil(Instant)`, the waiting abstraction. Production sleeps; tests use an instant pacer, so a whole `.vtt` replays without `sleep`.
+- `ReplayController`: `POST /lectures/{id}/simulate?speed=10` parses the file first (a bad file leaves the lecture `CREATED`), then calls `LectureService.start()` and starts the replayer.
 
 ### ingestion
 
 Receives segments, stores the raw text and closes chunks.
 
 - `SegmentIngestionService`: public API.
-  - `ingest(lectureId, segment)`: persists the segment, calls `LectureService.advanceTo(lectureId, segment.endMs)` and hands the text to the chunker.
+  - `ingest(lectureId, segment)`: calls `LectureService.advanceTo(lectureId, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock), persists the segment and hands it to the chunker.
   - `flush(lectureId)`: closes the open chunk at the end of the lecture.
-  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range (used by qa for recent speech).
-  - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary).
-- `Chunker`: accumulates sentences up to about 250 tokens (counted with JTokkit), closes the chunk at a sentence end and repeats the last sentence in the next chunk as overlap. The open buffer lives in memory (see open points).
+  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range (used by qa for recent speech; added in milestone 4).
+  - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary; added in milestone 5).
+- `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the start of the segment where it begins to the end of the segment where it ends. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size. The open buffer lives in memory (see open points).
 - `SentenceSplitter`: splits text into sentences (the JDK's `BreakIterator`, no extra dependency).
 - Event: `ChunkCreated(chunkId, lectureId, seq, startMs, endMs, text)`. The chunk row is persisted in the same transaction that publishes the event.
 
@@ -182,7 +182,8 @@ Student questions and streamed answers.
 
 ### shared
 
-- Value types: `LectureId`, `StudentId`, `Millis` (records with validation).
+- Value types: `LectureId` and, from milestone 4, `StudentId` (records with validation). Positions are plain `long` milliseconds named `...Ms`; `Timestamps.format(ms)` renders them as `hh:mm:ss`.
+- `NotFoundException`, `ConflictException` and `InvalidInputException`: base classes for domain errors, rendered as Problem Details with 404, 409 and 400 by one `@RestControllerAdvice`.
 - `AskTheClassProperties`: `@ConfigurationProperties("asktheclass")`, validated at startup.
 - `AiConfiguration`: `ChatClient` beans with default options (model, low temperature) and a token-logging advisor.
 - `TokenCounter`: facade over JTokkit, used by the chunker and the cost metrics.
@@ -203,6 +204,8 @@ One migration per table, each table owned by exactly one module. Migrations are 
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
 
+There are no foreign keys between tables of different modules: ownership is enforced by the module APIs, and the database does not couple the modules.
+
 Indexes:
 
 - `chunk(lecture_id, seq)` unique, and `transcript_segment(lecture_id, end_ms)`.
@@ -222,8 +225,8 @@ Seven endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which S
 | --- | --- | --- | --- |
 | POST | `/lectures` | lecture | Creates the lecture (`title`, `sourceUrl`) and returns its id |
 | GET | `/lectures/{id}` | lecture | Status and current position of the lecture |
-| POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart |
-| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3) |
+| POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart (field `file`); answers `202 Accepted` |
+| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header), fixes `asked_at_ms`, starts the answer and returns `questionId` |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
@@ -340,7 +343,7 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
 1. **Skeleton**: generated project, `docker-compose` with pgvector (two databases), Flyway with `V1`, `ModularityTest` passing, CI on GitHub Actions.
    - Done when: `./mvnw verify` passes in CI with Testcontainers.
 2. **Simulated lecture, no AI**: `lecture`, `simulator` and `ingestion`: `.vtt` parser, replay with speed and `ReplayPacer`, lecture clock persisted in `lecture.position_ms`, chunker with token counting, Modulith event registry (`V2`).
-   - Done when: a real `.vtt` becomes chunks in the database with correct timestamps, in an integration test.
+   - Done when: a real `.vtt` becomes chunks in the database with correct timestamps, in an integration test. Covered by `SimulatedLectureTest`, which replays both the synthetic sample and the MIT lecture of the dataset.
 3. **Vector search**: `retrieval`: Spring AI dependencies, `chunk_embedding`, HNSW index, `ChunkSearch` with the position filter and the recent-speech candidate.
    - Done when: a test proves a future span is never returned, and that recent speech is.
 4. **Questions with RAG**: `qa`: prompt with numbered candidates, SSE streaming, timestamp citations, "not covered yet" short-circuit, reconnect without a second model call.
@@ -366,13 +369,13 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 
 **Open points**
 
-- [ ] Choose the dataset lecture: Stanford CS224N or MIT OCW, checking the caption license. YouTube auto-captions repeat each line across consecutive cues ("rolling" captions); using them requires de-duplication in `VttParser`. Human-made captions avoid the problem.
+- [x] Dataset lecture: MIT OCW 15.773 Hands-On Deep Learning (Spring 2024), lecture 6, "Deep Learning for Natural Language – Embeddings", human-made captions under CC BY-NC-SA 4.0 (attribution in `datasets/README.md`). YouTube auto-captions were avoided: they repeat each line across consecutive cues and would need de-duplication in `VttParser`.
 - [ ] Vector search with a selective filter: if HNSW returns fewer than k spans once many lectures are stored, evaluate exact search per lecture or pgvector's iterative index scans.
 - [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? Measure with the evaluation set.
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
 - [ ] Global questions ("what have we covered so far?") do poorly with top-k chunks: consider sending the closed block summaries as extra context.
-- [ ] The chunker's open buffer lives in memory and is lost on restart; acceptable in the MVP, or rebuild it from `transcript_segment` at startup.
+- [ ] Restart during a live lecture: the chunker's open buffer lives in memory and is lost, and a replay thread does not resume, so the lecture stays `LIVE`. Acceptable in the MVP, or rebuild the buffer from `transcript_segment` and resume or finish such lectures at startup.
 
 ## References
 

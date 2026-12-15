@@ -2,7 +2,7 @@
 
 Replays a recorded lecture as if it were live and answers student questions using only what the lecturer has already said, citing the minute it was said.
 
-> Status: milestone 1 of 6 (project skeleton). See the [roadmap](docs/architecture.md#implementation-roadmap).
+> Status: milestone 2 of 6 (simulated lecture, no AI yet). See the [roadmap](docs/architecture.md#implementation-roadmap).
 
 ## Stack
 
@@ -17,6 +17,8 @@ docker compose up -d   # Postgres with pgvector
 ./mvnw verify          # build and tests (Testcontainers starts its own database)
 ./mvnw spring-boot:run
 ```
+
+Then open [`http/lectures.http`](http/lectures.http) in IntelliJ or in VS Code with the REST Client extension: create a lecture, replay the sample captions at 10x and watch the lecture clock move with `GET /lectures/{id}`.
 
 ## Documentation
 
