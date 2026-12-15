@@ -42,4 +42,11 @@ public class ChunkRepository {
 		return new StoredChunk(id, seq);
 	}
 
+	public long countByLecture(LectureId lectureId) {
+		return jdbc.sql("SELECT count(*) FROM chunk WHERE lecture_id = :lectureId")
+			.param("lectureId", lectureId.value())
+			.query(Long.class)
+			.single();
+	}
+
 }
