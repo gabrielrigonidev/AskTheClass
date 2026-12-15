@@ -1,0 +1,5 @@
+# Runs without an OpenAI key. Uses its own database because the vector size
+# depends on the Ollama embedding model (see docs/architecture.md).
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/asktheclass_local}

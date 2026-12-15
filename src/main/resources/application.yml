@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: ask-the-class
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Defaults match docker-compose.yml (local development only).
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/asktheclass}
+    username: ${DB_USERNAME:asktheclass}
+    password: ${DB_PASSWORD:asktheclass}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
