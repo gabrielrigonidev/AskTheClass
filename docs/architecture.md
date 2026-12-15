@@ -13,13 +13,14 @@ The MVP is a Spring Boot backend that replays a recorded lecture as if it were l
 - Questions answered with RAG, streamed over SSE, with timestamp citations.
 - Automatic summary of every 10-minute block of the lecture.
 - An evaluation set with retrieval metrics, run as a test.
+- A floating panel that stays beside the video during the lecture, showing the lecture clock, streamed answers and block summaries (milestone 6, ADR 0008).
 
 **Out of the MVP**
 
-- Live audio and transcription (V3).
+- Live audio and transcription (V3), possibly as a Chrome extension side panel that captures the tab's audio and posts segments with the `EXTERNAL` feed.
 - Lecturer dashboard with question clustering and intent classification (V2).
 - Real authentication: the student is identified by an `X-Student-Id` header.
-- Frontend: the API is exercised with `.http` files and an optional minimal HTML client.
+- A full frontend: the API is exercised with `.http` files and the floating panel.
 
 ## Stack and dependencies
 
@@ -78,7 +79,8 @@ AskTheClass/
     │   ├── application.yml
     │   ├── application-local.yml
     │   ├── db/migration/       # V1__lecture.sql, V2__event_publication.sql, ...
-    │   └── prompts/            # qa-system.st, block-summary.st
+    │   ├── prompts/            # qa-system.st, block-summary.st
+    │   └── static/panel/       # floating panel: HTML, CSS and plain JavaScript, no build step
     └── test/java/com/asktheclass/
         ├── ModularityTest.java
         ├── <module>/           # tests per module
@@ -165,6 +167,7 @@ Incremental summary per 10-minute block.
 - `BlockSummaryTrigger`: listens to `ChunkCreated`; when a chunk crosses a block boundary, summarizes the block that just ended. On `LectureFinished`, summarizes the partial last block. It reads block chunks through `SegmentIngestionService.chunksBetween`.
 - `BlockSummarizer`: checks whether the block summary already exists before calling the model, builds the prompt from the block's chunks, calls the `ChatClient` and inserts with `ON CONFLICT DO NOTHING`.
 - `SummaryService`: public API to list the summaries of a lecture.
+- `SummaryStream`: listens to `BlockSummarized` and pushes each new summary to the lecture's open SSE streams, for the floating panel (milestone 6).
 - Event: `BlockSummarized`.
 
 ### qa
@@ -222,7 +225,7 @@ Watch out for HNSW: with a very selective filter (one lecture among many), the i
 
 ## REST API and SSE
 
-Eight endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
+Nine endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
 
 | Method | Route | Module | What it does |
 | --- | --- | --- | --- |
@@ -232,16 +235,25 @@ Eight endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which S
 | POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
 | POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
+| GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries as they are written (`summary` events); used by the floating panel (milestone 6) |
 | POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header), fixes `asked_at_ms`, starts the answer and returns `questionId` |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
 
-The SSE stream emits three event types:
+The answer stream emits three event types:
 
 - `token`: a piece of the answer text, as the model generates it.
 - `citations`: at the end, the cited spans with `startMs`, `endMs` and the formatted timestamp.
 - `done`: closes the stream with the token totals of the call.
 
 Separating the question `POST` from the stream `GET` lets a client reconnect without resending the question, and lets each part be tested on its own. The answer is generated once per question, whether zero, one or many clients open the stream.
+
+### Floating panel
+
+The MVP's only frontend (ADR 0008), added in milestone 6: a static page served by the application at `/panel/`, written in HTML, CSS and plain JavaScript, with no framework and no build step.
+
+- The page opens an always-on-top window with the Document Picture-in-Picture API (Chrome and Edge), so the panel stays beside the video whatever app plays it. Other browsers get the same panel in a normal small window.
+- It shows the lecture clock (`GET /lectures/{id}`, read every few seconds), a field to ask a question (`POST /lectures/{id}/questions`) with the answer streamed from `GET /questions/{id}/stream` and its citations, and the block summaries: those already written (`GET /lectures/{id}/summaries`), then each new one (`GET /lectures/{id}/summaries/stream`).
+- It uses only the public API; the summary stream is the one endpoint added for it.
 
 ## Main flows and events
 
@@ -277,7 +289,7 @@ The same flows in text:
 | --- | --- | --- |
 | `LectureStarted` | lecture | none in the MVP; hook for notifications in V2 |
 | `ChunkCreated` | ingestion | retrieval (embedding), summary (block boundary check) |
-| `BlockSummarized` | summary | none in the MVP; basis for notifying students in V2 |
+| `BlockSummarized` | summary | summary's `SummaryStream`, for the floating panel (milestone 6); basis for notifying students in V2 |
 | `LectureFinished` | lecture | summary (summarizes the partial last block) |
 
 ## Configuration and profiles
@@ -354,8 +366,8 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
    - Done when: a question sent from an `.http` file gets a streamed answer with clickable citations.
 5. **Block summaries**: `summary`: trigger on 10-minute boundaries and a final summary on `LectureFinished`.
    - Done when: a 1-hour lecture at 10x produces 6 summaries.
-6. **Evaluation and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, ADRs and a demo GIF.
-   - Done when: the README shows the hit@k and MRR table and the steps to run with and without a key.
+6. **Evaluation, floating panel and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, the floating panel with the summary stream, ADRs and a demo GIF of the panel beside the video.
+   - Done when: the README shows the hit@k and MRR table, the demo GIF and the steps to run with and without a key.
 
 ## Recorded decisions and open points
 
@@ -370,6 +382,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 | [0005](adr/0005-vtt-simulated-lecture.md) | `.vtt` captions simulate the live lecture | Test real time without transcription cost |
 | [0006](adr/0006-grounded-cited-answers.md) | Answers only from retrieved spans, citations mandatory | Less hallucination; the student can verify the answer |
 | [0007](adr/0007-notebooks-exploration-only.md) | Python Jupyter notebooks only for exploration and analysis, in `notebooks/` | Uses Python's NLP tooling to measure and decide without putting Python in the runtime (keeps ADR 0001) |
+| [0008](adr/0008-floating-panel.md) | A floating panel (static page, Document Picture-in-Picture) is the MVP's only frontend | Shows the product beside the video without a frontend build or framework |
 
 **Open points**
 
@@ -378,6 +391,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? Measure with the evaluation set.
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
+- [ ] Floating panel and the video player: pace the replay by the player's time (pause, seek) instead of the wall clock, with the page embedding the player and reporting its position. Without it, the replay and the video start together and drift apart when the video is paused. Decide in milestone 6.
 - [ ] Global questions ("what have we covered so far?") do poorly with top-k chunks: consider sending the closed block summaries as extra context.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
@@ -402,6 +416,7 @@ Official documentation of the project's libraries and the base reading for the L
 | WebVTT | [W3C specification](https://www.w3.org/TR/webvtt1/) | Caption format read by `VttParser` |
 | Server-Sent Events | [HTML specification](https://html.spec.whatwg.org/multipage/server-sent-events.html) | Answer stream |
 | Problem Details | [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) | API error format |
+| Document Picture-in-Picture | [MDN guide](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API) | Always-on-top window of the floating panel |
 
 ### Topic guides per technology
 
