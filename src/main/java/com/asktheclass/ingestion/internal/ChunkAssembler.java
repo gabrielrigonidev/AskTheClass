@@ -13,8 +13,10 @@ import com.asktheclass.shared.TokenCounter;
  * per lecture and serializes access.
  * <p>
  * Segments are joined into sentences first, because captions often break mid-sentence. A
- * sentence spans from the start of the segment where it begins to the end of the segment
- * where it ends. Sentences then fill a chunk until the next one would take it past
+ * sentence spans from the earliest start of its segments to the end of the segment where
+ * it ends. Segments arrive in order of their end time, and cues can overlap, so a later
+ * segment may start earlier; a chunk likewise starts at the earliest start of its
+ * sentences. Sentences then fill a chunk until the next one would take it past
  * {@code targetTokens}; the chunk closes and its last {@code overlapSentences} sentences
  * open the next one.
  * <p>
@@ -85,8 +87,8 @@ class ChunkAssembler {
 
 	private ClosedChunk close() {
 		String text = current.stream().map(Sentence::text).collect(Collectors.joining(" "));
-		ClosedChunk chunk = new ClosedChunk(current.getFirst().startMs(), current.getLast().endMs(), text,
-				tokens.count(text));
+		long startMs = current.stream().mapToLong(Sentence::startMs).min().orElseThrow();
+		ClosedChunk chunk = new ClosedChunk(startMs, current.getLast().endMs(), text, tokens.count(text));
 		List<Sentence> overlap = List
 			.copyOf(current.subList(Math.max(0, current.size() - overlapSentences), current.size()));
 		current.clear();
@@ -118,9 +120,10 @@ class ChunkAssembler {
 		for (int i = 0; i < complete; i++) {
 			SentenceSplitter.Span span = spans.get(i);
 			String sentence = text.substring(span.begin(), span.end());
-			Segment first = pending.get(segmentAt(offsets, span.begin()));
-			Segment lastSegment = pending.get(segmentAt(offsets, span.end() - 1));
-			sentences.add(new Sentence(sentence, first.startMs(), lastSegment.endMs(), tokens.count(sentence)));
+			List<Segment> spoken = pending.subList(segmentAt(offsets, span.begin()),
+					segmentAt(offsets, span.end() - 1) + 1);
+			long startMs = spoken.stream().mapToLong(Segment::startMs).min().orElseThrow();
+			sentences.add(new Sentence(sentence, startMs, spoken.getLast().endMs(), tokens.count(sentence)));
 		}
 
 		if (complete == spans.size()) {

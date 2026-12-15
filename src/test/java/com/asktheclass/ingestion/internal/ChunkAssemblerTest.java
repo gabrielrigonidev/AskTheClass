@@ -51,6 +51,34 @@ class ChunkAssemblerTest {
 	}
 
 	@Test
+	void sentenceStartsAtTheEarliestStartOfItsSegments() {
+		// Cues can overlap: the cue delivered second (it ends later) started first.
+		ChunkAssembler assembler = assembler(TOKENS.count("Gamma three."), 0);
+		List<ClosedChunk> chunks = new ArrayList<>();
+
+		chunks.addAll(assembler.accept(new Segment(1000, 3000, "Beta two. Gamma")));
+		chunks.addAll(assembler.accept(new Segment(0, 5000, "three.")));
+		chunks.addAll(assembler.flush());
+
+		assertThat(chunks).extracting(ClosedChunk::startMs, ClosedChunk::endMs, ClosedChunk::text)
+			.containsExactly(tuple(1000L, 3000L, "Beta two."), tuple(0L, 5000L, "Gamma three."));
+	}
+
+	@Test
+	void chunkStartsAtTheEarliestStartOfItsSentences() {
+		ChunkAssembler assembler = assembler(1000, 0);
+
+		assertThat(assembler.accept(new Segment(1000, 3000, "Beta two."))).isEmpty();
+		assertThat(assembler.accept(new Segment(0, 5000, "Alpha one."))).isEmpty();
+
+		assertThat(assembler.flush()).singleElement().satisfies(chunk -> {
+			assertThat(chunk.text()).isEqualTo("Beta two. Alpha one.");
+			assertThat(chunk.startMs()).isZero();
+			assertThat(chunk.endMs()).isEqualTo(5000);
+		});
+	}
+
+	@Test
 	void closesBeforeExceedingTheTargetAndRepeatsTheLastSentence() {
 		String first = "Embeddings map words to vectors.";
 		String second = "Similar words get similar vectors.";
