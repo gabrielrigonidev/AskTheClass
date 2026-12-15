@@ -28,8 +28,18 @@ Content-Type: text/vtt
 < ../datasets/lectures/sample-lecture.vtt
 --vtt--
 
-### Send one external segment (starts the lecture if it has not started)
-POST {{host}}/lectures/{{lectureId}}/segments
+### Create a lecture fed by external segments (a replayed lecture rejects them)
+# @name createExternalLecture
+POST {{host}}/lectures
+Content-Type: application/json
+
+{
+  "title": "Attention, sent segment by segment"
+}
+
+### Send one external segment (the first one starts the lecture)
+@externalLectureId = {{createExternalLecture.response.body.id}}
+POST {{host}}/lectures/{{externalLectureId}}/segments
 Content-Type: application/json
 
 {
@@ -37,6 +47,9 @@ Content-Type: application/json
   "endMs": 4000,
   "text": "Good morning. Today we talk about attention."
 }
+
+### Finish the lecture fed by external segments (closes its open chunk)
+POST {{host}}/lectures/{{externalLectureId}}/finish
 
 ### Replay a real lecture (MIT 15.773, lecture 6, 1 h 18 min) at 60x (about 78 seconds)
 # @name createRealLecture

@@ -120,7 +120,8 @@ Six business modules plus `shared`. Modules talk through a small public API or t
 
 Owns the lecture lifecycle and the lecture clock, the current position in milliseconds.
 
-- `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start()`, `startIfCreated()` and `finish()`, moves the clock forward with `advanceTo(lectureId, positionMs)` and exposes `currentPositionMs(lectureId)`.
+- `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start(lectureId, feed)`, `startIfCreated(lectureId, feed)` and `finish(lectureId, feed)`, moves the clock forward with `advanceTo(lectureId, feed, positionMs)`, locks a live lecture for a caller's transaction with `lockLive(lectureId, feed)` and exposes `currentPositionMs(lectureId)`.
+- `LectureFeed`: who sends the transcript, `REPLAY` (the simulator) or `EXTERNAL` (a client of the segments API). It is set when the lecture starts and is the lecture's only writer: moving the clock or finishing the lecture from the other feed answers `409`.
 - The clock is the `lecture.position_ms` column, with no in-memory copy: it survives a restart, and reading it is one primary-key lookup per question. Every change reads the row with `SELECT ... FOR UPDATE`, so writers of the same lecture are serialized until commit. The clock never moves backwards.
 - Events: `LectureStarted`, `LectureFinished`.
 
@@ -129,20 +130,21 @@ Owns the lecture lifecycle and the lecture clock, the current position in millis
 Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
 
 - `VttParser`: reads the file and returns `List<CaptionCue>` (start, end, text). Skips `NOTE`, `STYLE` and `REGION` blocks, removes markup and non-speech annotations (`[INAUDIBLE]`, `[LAUGHTER]`) and decodes entities. Speaker labels (`AUDIENCE:`) are kept, because questions from the room are part of the lecture. It does not merge cues broken mid-sentence: the chunker joins sentences across segments.
-- `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), in order of end time. Delivery times are computed from the replay start divided by the speed factor, so processing time does not accumulate as drift. When the file ends it calls `SegmentIngestionService.flush(lectureId)` and then `LectureService.finish(lectureId)`. If the replay fails, the lecture stays `LIVE` and the error is logged.
+- `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), in order of end time. Delivery times are computed from the replay start divided by the speed factor, so processing time does not accumulate as drift. When the file ends it calls `SegmentIngestionService.finish(lectureId, REPLAY)`. If a delivery fails, the error is logged and the lecture finishes where the replay stopped, so students keep what was said and the lecture does not stay `LIVE` with no one feeding it.
 - `ReplayPacer`: `awaitUntil(Instant)`, the waiting abstraction. Production sleeps; tests use an instant pacer, so a whole `.vtt` replays without `sleep`.
-- `ReplayController`: `POST /lectures/{id}/simulate?speed=10` parses the file first (a bad file leaves the lecture `CREATED`), then calls `LectureService.start()` and starts the replayer.
+- `ReplayController`: `POST /lectures/{id}/simulate?speed=10` parses the file first (a bad file leaves the lecture `CREATED`), then calls `LectureService.start(lectureId, REPLAY)` and starts the replayer.
 
 ### ingestion
 
 Receives segments, stores the raw text and closes chunks.
 
 - `SegmentIngestionService`: public API.
-  - `ingest(lectureId, segment)`: calls `LectureService.advanceTo(lectureId, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock), persists the segment and hands it to the chunker.
-  - `flush(lectureId)`: closes the open chunk at the end of the lecture.
+  - `ingest(lectureId, feed, segment)`: calls `LectureService.advanceTo(lectureId, feed, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock or from another feed), persists the segment and hands it to the chunker.
+  - `finish(lectureId, feed)`: locks the lecture, closes the open chunk and finishes the lecture in one transaction, so segments still arriving wait and are then rejected.
   - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range (used by qa for recent speech; added in milestone 4).
   - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary; added in milestone 5).
-- `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the start of the segment where it begins to the end of the segment where it ends. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size. The open buffer lives in memory (see open points).
+- `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the earliest start of its segments (cues can overlap) to the end of the segment where it ends, and a chunk starts at the earliest start of its sentences. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`, with special tokens such as `<|endoftext|>` counted as ordinary text); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size.
+- The open buffer lives in memory as a cache of what is stored. Under the lecture lock, every call checks that the buffer has taken exactly the stored segments; after a rolled-back transaction or a restart it is rebuilt from `transcript_segment`, and the chunks it closes on the way, already stored, are dropped. Changing the chunking settings while a lecture is live is not supported: the rebuild logs a warning when its chunk count differs from the stored one.
 - `SentenceSplitter`: splits text into sentences (the JDK's `BreakIterator`, no extra dependency).
 - Event: `ChunkCreated(chunkId, lectureId, seq, startMs, endMs, text)`. The chunk row is persisted in the same transaction that publishes the event.
 
@@ -198,9 +200,10 @@ One migration per table, each table owned by exactly one module. Migrations are 
 | `V2__event_publication.sql` | `event_publication` | Spring Modulith | Schema shipped with `spring-modulith-events-jdbc` for PostgreSQL | 2 |
 | `V3__transcript_segment.sql` | `transcript_segment` | ingestion | `id`, `lecture_id`, `start_ms`, `end_ms`, `text` | 2 |
 | `V4__chunk.sql` | `chunk` | ingestion | `id`, `lecture_id`, `seq`, `start_ms`, `end_ms`, `text`, `token_count` | 2 |
-| `V5__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
-| `V6__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `prompt_tokens`, `completion_tokens` | 4 |
-| `V7__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model` | 5 |
+| `V5__lecture_feed.sql` | `lecture` | lecture | adds `feed` (`REPLAY` or `EXTERNAL`), set when the lecture starts | 2 |
+| `V6__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
+| `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `prompt_tokens`, `completion_tokens` | 4 |
+| `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model` | 5 |
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
 
@@ -219,14 +222,15 @@ Watch out for HNSW: with a very selective filter (one lecture among many), the i
 
 ## REST API and SSE
 
-Seven endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
+Eight endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
 
 | Method | Route | Module | What it does |
 | --- | --- | --- | --- |
 | POST | `/lectures` | lecture | Creates the lecture (`title`, `sourceUrl`) and returns its id |
 | GET | `/lectures/{id}` | lecture | Status and current position of the lecture |
 | POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart (field `file`); answers `202 Accepted` |
-| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture |
+| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
+| POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header), fixes `asked_at_ms`, starts the answer and returns `questionId` |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
@@ -266,7 +270,7 @@ In ingestion, the `ChunkCreated` consumers run asynchronously (`@ApplicationModu
 
 The same flows in text:
 
-1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file: `flush` → `LectureService.finish` → `LectureFinished`.
+1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file, or when a delivery fails: `SegmentIngestionService.finish` (closes the open chunk) → `LectureService.finish` → `LectureFinished`, in one transaction.
 2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` → `AnswerStreamer` emits `token`, `citations` and `done` over SSE → question and answer stored in `question`.
 
 | Event | Published by | Consumed by |
@@ -375,7 +379,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
 - [ ] Global questions ("what have we covered so far?") do poorly with top-k chunks: consider sending the closed block summaries as extra context.
-- [ ] Restart during a live lecture: the chunker's open buffer lives in memory and is lost, and a replay thread does not resume, so the lecture stays `LIVE`. Acceptable in the MVP, or rebuild the buffer from `transcript_segment` and resume or finish such lectures at startup.
+- [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
 ## References
 
