@@ -2,14 +2,13 @@ package com.asktheclass;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-@Import(TestcontainersConfiguration.class)
-@SpringBootTest
+@IntegrationTest
 class AskTheClassApplicationTests {
 
 	@Autowired
@@ -17,9 +16,12 @@ class AskTheClassApplicationTests {
 
 	@Test
 	void appliesFlywayMigrations() {
-		long lectures = jdbc.sql("select count(*) from lecture").query(Long.class).single();
+		List<String> tables = jdbc.sql("""
+				SELECT table_name FROM information_schema.tables
+				WHERE table_schema = 'public' AND table_name <> 'flyway_schema_history'
+				""").query(String.class).list();
 
-		assertThat(lectures).isZero();
+		assertThat(tables).contains("lecture", "event_publication", "transcript_segment", "chunk");
 	}
 
 	@Test

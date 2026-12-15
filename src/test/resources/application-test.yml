@@ -1,0 +1,4 @@
+# Small chunks, so the three-minute sample lecture produces several of them.
+asktheclass:
+  chunking:
+    target-tokens: 60
