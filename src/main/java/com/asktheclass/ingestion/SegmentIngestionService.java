@@ -6,6 +6,7 @@ import com.asktheclass.ingestion.internal.Chunker;
 import com.asktheclass.ingestion.internal.ChunkRepository;
 import com.asktheclass.ingestion.internal.ClosedChunk;
 import com.asktheclass.ingestion.internal.SegmentRepository;
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
 import org.springframework.context.ApplicationEventPublisher;
@@ -40,14 +41,14 @@ public class SegmentIngestionService {
 
 	/**
 	 * Stores a segment of a live lecture and moves the lecture clock to its end. Segments
-	 * must arrive in order of their end time.
+	 * must arrive in order of their end time, from the feed the lecture started with.
 	 * <p>
 	 * Moving the clock first locks the lecture row until commit, which serializes
 	 * concurrent segments of the same lecture.
 	 */
 	@Transactional
-	public void ingest(LectureId lectureId, Segment segment) {
-		lectures.advanceTo(lectureId, segment.endMs());
+	public void ingest(LectureId lectureId, LectureFeed feed, Segment segment) {
+		lectures.advanceTo(lectureId, feed, segment.endMs());
 		segments.insert(lectureId, segment);
 		store(lectureId, chunker.accept(lectureId, segment));
 	}
@@ -58,10 +59,10 @@ public class SegmentIngestionService {
 	 * and are then rejected.
 	 */
 	@Transactional
-	public void finish(LectureId lectureId) {
-		lectures.lockLive(lectureId);
+	public void finish(LectureId lectureId, LectureFeed feed) {
+		lectures.lockLive(lectureId, feed);
 		store(lectureId, chunker.flush(lectureId));
-		lectures.finish(lectureId);
+		lectures.finish(lectureId, feed);
 	}
 
 	private void store(LectureId lectureId, List<ClosedChunk> closed) {

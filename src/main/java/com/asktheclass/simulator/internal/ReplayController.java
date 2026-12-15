@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.AskTheClassProperties;
 import com.asktheclass.shared.LectureId;
@@ -57,7 +58,7 @@ class ReplayController {
 		}
 
 		LectureId lectureId = LectureId.of(id);
-		lectures.start(lectureId);
+		lectures.start(lectureId, LectureFeed.REPLAY);
 		replayer.replay(lectureId, cues, replaySpeed);
 
 		long durationMs = cues.stream().mapToLong(CaptionCue::endMs).max().orElse(0);

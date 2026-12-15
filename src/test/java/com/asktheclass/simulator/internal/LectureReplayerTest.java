@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.util.List;
 
 import com.asktheclass.ingestion.SegmentIngestionService;
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.shared.LectureId;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -33,20 +34,20 @@ class LectureReplayerTest {
 		replayer.replay(lectureId, cues, 1).join();
 
 		InOrder order = inOrder(ingestion);
-		order.verify(ingestion, times(3)).ingest(eq(lectureId), any());
-		order.verify(ingestion).finish(lectureId);
+		order.verify(ingestion, times(3)).ingest(eq(lectureId), eq(LectureFeed.REPLAY), any());
+		order.verify(ingestion).finish(lectureId, LectureFeed.REPLAY);
 	}
 
 	@Test
 	void aFailedReplayFinishesTheLectureWhereItStopped() throws InterruptedException {
 		doNothing().doThrow(new IllegalStateException("Database unavailable"))
 			.when(ingestion)
-			.ingest(eq(lectureId), any());
+			.ingest(eq(lectureId), eq(LectureFeed.REPLAY), any());
 
 		replayer.replay(lectureId, cues, 1).join();
 
-		verify(ingestion, times(2)).ingest(eq(lectureId), any());
-		verify(ingestion).finish(lectureId);
+		verify(ingestion, times(2)).ingest(eq(lectureId), eq(LectureFeed.REPLAY), any());
+		verify(ingestion).finish(lectureId, LectureFeed.REPLAY);
 	}
 
 }

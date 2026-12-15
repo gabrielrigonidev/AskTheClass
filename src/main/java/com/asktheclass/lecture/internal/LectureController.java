@@ -44,15 +44,18 @@ class LectureController {
 	}
 
 	/**
+	 * @param feed who sends the transcript ({@code REPLAY} or {@code EXTERNAL}); null until the
+	 * lecture starts
 	 * @param position the lecture clock formatted as {@code hh:mm:ss}
 	 */
-	record LectureResponse(UUID id, String title, String sourceUrl, String status, long positionMs, String position,
-			Instant createdAt, Instant startedAt, Instant finishedAt) {
+	record LectureResponse(UUID id, String title, String sourceUrl, String status, String feed, long positionMs,
+			String position, Instant createdAt, Instant startedAt, Instant finishedAt) {
 
 		static LectureResponse of(Lecture lecture) {
 			return new LectureResponse(lecture.id().value(), lecture.title(), lecture.sourceUrl(),
-					lecture.status().name(), lecture.positionMs(), Timestamps.format(lecture.positionMs()),
-					lecture.createdAt(), lecture.startedAt(), lecture.finishedAt());
+					lecture.status().name(), (lecture.feed() != null) ? lecture.feed().name() : null,
+					lecture.positionMs(), Timestamps.format(lecture.positionMs()), lecture.createdAt(),
+					lecture.startedAt(), lecture.finishedAt());
 		}
 
 	}

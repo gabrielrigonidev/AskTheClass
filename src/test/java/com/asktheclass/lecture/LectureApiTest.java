@@ -27,6 +27,7 @@ class LectureApiTest {
 			.satisfies(json -> {
 				assertThat(json).extractingPath("$.title").isEqualTo("Attention");
 				assertThat(json).extractingPath("$.status").isEqualTo("CREATED");
+				assertThat(json).extractingPath("$.feed").isNull();
 				assertThat(json).extractingPath("$.positionMs").isEqualTo(0);
 				assertThat(json).extractingPath("$.position").isEqualTo("00:00:00");
 			});

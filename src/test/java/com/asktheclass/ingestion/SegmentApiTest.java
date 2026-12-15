@@ -37,6 +37,7 @@ class SegmentApiTest {
 
 		assertThat(mvc.get().uri("/lectures/{id}", id)).bodyJson().satisfies(json -> {
 			assertThat(json).extractingPath("$.status").isEqualTo("LIVE");
+			assertThat(json).extractingPath("$.feed").isEqualTo("EXTERNAL");
 			assertThat(json).extractingPath("$.positionMs").isEqualTo(4000);
 		});
 	}

@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.asktheclass.lecture.Lecture;
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureStatus;
 import com.asktheclass.shared.LectureId;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Repository;
 public class LectureRepository {
 
 	private static final String COLUMNS = """
-			id, title, source_url, status, position_ms, created_at, started_at, finished_at""";
+			id, title, source_url, status, feed, position_ms, created_at, started_at, finished_at""";
 
 	private final JdbcClient jdbc;
 
@@ -43,11 +44,13 @@ public class LectureRepository {
 	public void update(Lecture lecture) {
 		jdbc.sql("""
 				UPDATE lecture
-				SET status = :status, position_ms = :positionMs, started_at = :startedAt, finished_at = :finishedAt
+				SET status = :status, feed = :feed, position_ms = :positionMs, started_at = :startedAt,
+				    finished_at = :finishedAt
 				WHERE id = :id
 				""")
 			.param("id", lecture.id().value())
 			.param("status", lecture.status().name())
+			.param("feed", (lecture.feed() != null) ? lecture.feed().name() : null)
 			.param("positionMs", lecture.positionMs())
 			.param("startedAt", toOffset(lecture.startedAt()))
 			.param("finishedAt", toOffset(lecture.finishedAt()))
@@ -70,10 +73,15 @@ public class LectureRepository {
 
 	private static Lecture map(ResultSet rs, int row) throws SQLException {
 		return new Lecture(LectureId.of(rs.getObject("id", UUID.class)), rs.getString("title"),
-				rs.getString("source_url"), LectureStatus.valueOf(rs.getString("status")), rs.getLong("position_ms"),
+				rs.getString("source_url"), LectureStatus.valueOf(rs.getString("status")), feed(rs.getString("feed")),
+				rs.getLong("position_ms"),
 				toInstant(rs.getObject("created_at", OffsetDateTime.class)),
 				toInstant(rs.getObject("started_at", OffsetDateTime.class)),
 				toInstant(rs.getObject("finished_at", OffsetDateTime.class)));
+	}
+
+	private static LectureFeed feed(String value) {
+		return (value != null) ? LectureFeed.valueOf(value) : null;
 	}
 
 	private static OffsetDateTime toOffset(Instant instant) {

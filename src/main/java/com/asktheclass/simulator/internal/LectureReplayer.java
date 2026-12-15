@@ -7,6 +7,7 @@ import java.util.List;
 
 import com.asktheclass.ingestion.Segment;
 import com.asktheclass.ingestion.SegmentIngestionService;
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.shared.LectureId;
 import com.asktheclass.simulator.ReplayPacer;
 import org.slf4j.Logger;
@@ -55,7 +56,7 @@ class LectureReplayer {
 		try {
 			for (CaptionCue cue : cues) {
 				pacer.awaitUntil(startedAt.plusNanos((long) (cue.endMs() * 1_000_000d / speed)));
-				ingestion.ingest(lectureId, new Segment(cue.startMs(), cue.endMs(), cue.text()));
+				ingestion.ingest(lectureId, LectureFeed.REPLAY, new Segment(cue.startMs(), cue.endMs(), cue.text()));
 			}
 		}
 		catch (InterruptedException ex) {
@@ -68,7 +69,7 @@ class LectureReplayer {
 			log.error("Replay of lecture {} failed; finishing the lecture where it stopped", lectureId, ex);
 		}
 		try {
-			ingestion.finish(lectureId);
+			ingestion.finish(lectureId, LectureFeed.REPLAY);
 			log.info("Lecture {} finished", lectureId);
 		}
 		catch (RuntimeException ex) {

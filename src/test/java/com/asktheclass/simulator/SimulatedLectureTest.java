@@ -22,6 +22,7 @@ import com.asktheclass.shared.LectureId;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -85,6 +86,25 @@ class SimulatedLectureTest {
 	}
 
 	@Test
+	void aReplayedLectureTakesNoExternalSegments() throws IOException {
+		UUID id = ApiTestSupport.createLecture(mvc, "Replay with a stray client");
+		assertThat(simulate(id, Files.readAllBytes(SAMPLE))).hasStatus(HttpStatus.ACCEPTED);
+
+		// A segment far ahead would move the clock past the replay's next cue and stop the replay.
+		assertThat(mvc.post().uri("/lectures/{id}/segments", id).contentType(MediaType.APPLICATION_JSON).content("""
+				{"startMs": 0, "endMs": 9000000, "text": "Stray segment."}
+				""")).hasStatus(HttpStatus.CONFLICT)
+			.bodyJson()
+			.extractingPath("$.detail")
+			.asString()
+			.contains("fed by REPLAY");
+		assertThat(mvc.post().uri("/lectures/{id}/finish", id)).hasStatus(HttpStatus.CONFLICT);
+
+		await().atMost(Duration.ofSeconds(60)).until(() -> "FINISHED".equals(status(id)));
+		assertThat(positionMs(id)).isEqualTo(177_000);
+	}
+
+	@Test
 	void anInvalidFileIsRejectedAndTheLectureStaysCreated() {
 		UUID id = ApiTestSupport.createLecture(mvc, "Bad file");
 
@@ -132,8 +152,7 @@ class SimulatedLectureTest {
 			.list();
 
 		assertThat(segments).hasSize(expectedCues);
-		assertThat(jdbc.sql("SELECT position_ms FROM lecture WHERE id = :id").param("id", id).query(Long.class).single())
-			.isEqualTo(lastCueEndMs);
+		assertThat(positionMs(id)).isEqualTo(lastCueEndMs);
 
 		assertThat(chunks).extracting(Row::seq)
 			.containsExactlyElementsOf(IntStream.range(0, chunks.size()).boxed().toList());
@@ -208,6 +227,10 @@ class SimulatedLectureTest {
 
 	private String status(UUID id) {
 		return jdbc.sql("SELECT status FROM lecture WHERE id = :id").param("id", id).query(String.class).single();
+	}
+
+	private long positionMs(UUID id) {
+		return jdbc.sql("SELECT position_ms FROM lecture WHERE id = :id").param("id", id).query(Long.class).single();
 	}
 
 }

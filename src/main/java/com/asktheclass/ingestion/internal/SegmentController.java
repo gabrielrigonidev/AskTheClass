@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.asktheclass.ingestion.Segment;
 import com.asktheclass.ingestion.SegmentIngestionService;
+import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
 import jakarta.validation.Valid;
@@ -20,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Entry point for segments that come from outside the simulator (real audio in V3). The
- * first segment starts a lecture that has not started yet, and the client finishes it.
+ * first segment starts a lecture that has not started yet, with the {@code EXTERNAL} feed;
+ * segments for a replayed lecture are rejected. The client finishes the lecture.
  */
 @RestController
 class SegmentController {
@@ -37,17 +39,19 @@ class SegmentController {
 	@PostMapping("/lectures/{id}/segments")
 	ResponseEntity<Void> add(@PathVariable UUID id, @Valid @RequestBody SegmentRequest request) {
 		LectureId lectureId = LectureId.of(id);
-		lectures.startIfCreated(lectureId);
-		ingestion.ingest(lectureId, new Segment(request.startMs(), request.endMs(), request.text()));
+		lectures.startIfCreated(lectureId, LectureFeed.EXTERNAL);
+		ingestion.ingest(lectureId, LectureFeed.EXTERNAL,
+				new Segment(request.startMs(), request.endMs(), request.text()));
 		return ResponseEntity.noContent().build();
 	}
 
 	/**
-	 * Ends a lecture fed through this API: closes its open chunk and finishes it.
+	 * Ends a lecture fed through this API: closes its open chunk and finishes it. A replayed
+	 * lecture finishes on its own when its caption file ends.
 	 */
 	@PostMapping("/lectures/{id}/finish")
 	ResponseEntity<Void> finish(@PathVariable UUID id) {
-		ingestion.finish(LectureId.of(id));
+		ingestion.finish(LectureId.of(id), LectureFeed.EXTERNAL);
 		return ResponseEntity.noContent().build();
 	}
 

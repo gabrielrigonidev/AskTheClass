@@ -16,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Public API of the lecture module: lifecycle ({@code CREATED -> LIVE -> FINISHED}) and
  * the lecture clock.
  * <p>
+ * A lecture starts with a {@link LectureFeed}, its only writer: moving the clock or
+ * finishing the lecture from another feed is rejected.
+ * <p>
  * The clock is the {@code position_ms} column itself. Every change reads the row with
  * {@code SELECT ... FOR UPDATE}, so writers of the same lecture are serialized until
  * their transaction commits.
@@ -52,26 +55,29 @@ public class LectureService {
 		return lectures.findById(id).orElseThrow(() -> new LectureNotFoundException(id));
 	}
 
+	/**
+	 * Starts a lecture that has not started yet. {@code feed} becomes its only writer.
+	 */
 	@Transactional
-	public Lecture start(LectureId id) {
+	public Lecture start(LectureId id, LectureFeed feed) {
 		Lecture lecture = lockForUpdate(id);
 		if (lecture.status() != LectureStatus.CREATED) {
 			throw new LectureStateException("Lecture " + id + " is " + lecture.status() + " and cannot start again");
 		}
-		return doStart(lecture);
+		return doStart(lecture, feed);
 	}
 
 	/**
-	 * Starts the lecture if it has not started yet; does nothing if it is already live.
+	 * Starts the lecture if it has not started yet; does nothing if it is already live with
+	 * the same feed.
 	 */
 	@Transactional
-	public Lecture startIfCreated(LectureId id) {
+	public Lecture startIfCreated(LectureId id, LectureFeed feed) {
 		Lecture lecture = lockForUpdate(id);
-		return switch (lecture.status()) {
-			case CREATED -> doStart(lecture);
-			case LIVE -> lecture;
-			case FINISHED -> throw new LectureStateException("Lecture " + id + " has already finished");
-		};
+		if (lecture.status() == LectureStatus.CREATED) {
+			return doStart(lecture, feed);
+		}
+		return requireLive(requireFeed(lecture, feed));
 	}
 
 	/**
@@ -79,13 +85,13 @@ public class LectureService {
 	 * the caller with every other writer of the lecture.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	public Lecture lockLive(LectureId id) {
-		return requireLive(lockForUpdate(id));
+	public Lecture lockLive(LectureId id, LectureFeed feed) {
+		return requireLive(requireFeed(lockForUpdate(id), feed));
 	}
 
 	@Transactional
-	public Lecture finish(LectureId id) {
-		Lecture lecture = requireLive(lockForUpdate(id));
+	public Lecture finish(LectureId id, LectureFeed feed) {
+		Lecture lecture = requireLive(requireFeed(lockForUpdate(id), feed));
 		Lecture finished = lecture.finished(now());
 		lectures.update(finished);
 		events.publishEvent(new LectureFinished(id, finished.positionMs()));
@@ -93,12 +99,12 @@ public class LectureService {
 	}
 
 	/**
-	 * Moves the lecture clock forward. The lecture must be live and the clock never
-	 * moves backwards.
+	 * Moves the lecture clock forward. The lecture must be live and fed by {@code feed},
+	 * and the clock never moves backwards.
 	 */
 	@Transactional
-	public void advanceTo(LectureId id, long positionMs) {
-		Lecture lecture = requireLive(lockForUpdate(id));
+	public void advanceTo(LectureId id, LectureFeed feed, long positionMs) {
+		Lecture lecture = requireLive(requireFeed(lockForUpdate(id), feed));
 		if (positionMs < lecture.positionMs()) {
 			throw new LectureStateException("Position " + positionMs + " ms is behind the lecture clock ("
 					+ lecture.positionMs() + " ms) of lecture " + id);
@@ -111,8 +117,8 @@ public class LectureService {
 		return get(id).positionMs();
 	}
 
-	private Lecture doStart(Lecture lecture) {
-		Lecture started = lecture.started(now());
+	private Lecture doStart(Lecture lecture, LectureFeed feed) {
+		Lecture started = lecture.started(feed, now());
 		lectures.update(started);
 		events.publishEvent(new LectureStarted(lecture.id()));
 		return started;
@@ -120,6 +126,17 @@ public class LectureService {
 
 	private Lecture lockForUpdate(LectureId id) {
 		return lectures.findByIdForUpdate(id).orElseThrow(() -> new LectureNotFoundException(id));
+	}
+
+	/**
+	 * Checked before the status, so a writer from the wrong feed always gets the same answer.
+	 */
+	private static Lecture requireFeed(Lecture lecture, LectureFeed feed) {
+		if (lecture.feed() != null && lecture.feed() != feed) {
+			throw new LectureStateException(
+					"Lecture " + lecture.id() + " is fed by " + lecture.feed() + ", not " + feed);
+		}
+		return lecture;
 	}
 
 	private static Lecture requireLive(Lecture lecture) {
