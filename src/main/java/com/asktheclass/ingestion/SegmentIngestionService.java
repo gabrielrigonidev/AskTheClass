@@ -1,0 +1,71 @@
+package com.asktheclass.ingestion;
+
+import java.util.List;
+
+import com.asktheclass.ingestion.internal.Chunker;
+import com.asktheclass.ingestion.internal.ChunkRepository;
+import com.asktheclass.ingestion.internal.ClosedChunk;
+import com.asktheclass.ingestion.internal.SegmentRepository;
+import com.asktheclass.lecture.LectureService;
+import com.asktheclass.shared.LectureId;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Public API of the ingestion module: receives transcript segments, stores them and
+ * closes chunks.
+ */
+@Service
+public class SegmentIngestionService {
+
+	private final LectureService lectures;
+
+	private final SegmentRepository segments;
+
+	private final ChunkRepository chunks;
+
+	private final Chunker chunker;
+
+	private final ApplicationEventPublisher events;
+
+	SegmentIngestionService(LectureService lectures, SegmentRepository segments, ChunkRepository chunks,
+			Chunker chunker, ApplicationEventPublisher events) {
+		this.lectures = lectures;
+		this.segments = segments;
+		this.chunks = chunks;
+		this.chunker = chunker;
+		this.events = events;
+	}
+
+	/**
+	 * Stores a segment of a live lecture and moves the lecture clock to its end. Segments
+	 * must arrive in order of their end time.
+	 * <p>
+	 * Moving the clock first locks the lecture row until commit, which serializes
+	 * concurrent segments of the same lecture.
+	 */
+	@Transactional
+	public void ingest(LectureId lectureId, Segment segment) {
+		lectures.advanceTo(lectureId, segment.endMs());
+		segments.insert(lectureId, segment);
+		store(lectureId, chunker.accept(lectureId, segment));
+	}
+
+	/**
+	 * Closes the open chunk of a lecture, at the end of the lecture.
+	 */
+	@Transactional
+	public void flush(LectureId lectureId) {
+		store(lectureId, chunker.flush(lectureId));
+	}
+
+	private void store(LectureId lectureId, List<ClosedChunk> closed) {
+		for (ClosedChunk chunk : closed) {
+			var stored = chunks.insert(lectureId, chunk);
+			events.publishEvent(new ChunkCreated(stored.id(), lectureId, stored.seq(), chunk.startMs(), chunk.endMs(),
+					chunk.text()));
+		}
+	}
+
+}
