@@ -59,7 +59,7 @@ asktheclass:
   ai:
     embedding-dimensions: 1536 # text-embedding-3-small
   chunking:
-    target-tokens: 250
+    target-tokens: 250 # compared with 150 and 400 in docs/eval-results.md
     overlap-sentences: 1
   retrieval:
     top-k: 5
