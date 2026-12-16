@@ -7,7 +7,7 @@ Spring Boot backend that replays a recorded lecture as if it were live and answe
 1. Implement one roadmap milestone at a time, in order. At the end of each milestone, run `./mvnw verify`, check its "Done when" criterion and stop for review before the next one.
 2. Use only the dependencies in the spec's "Stack and dependencies" section. A new dependency needs a justification and an ADR in `docs/adr/`.
 3. Follow the recorded decisions: no JPA, no Kafka, no Python service, own chunk tables (`chunk` owned by ingestion, `chunk_embedding` owned by retrieval).
-4. Do not implement anything marked V2 or V3.
+4. Do not implement anything marked V2 or V3. Milestone 7 (live audio, ADR 0012) was brought forward from V3 and is part of the roadmap.
 5. On open points, ask before deciding.
 6. Automated tests never call OpenAI: use the `test` profile with stubs.
 7. Never store keys in the repository; the key comes from `OPENAI_API_KEY`.
@@ -34,4 +34,4 @@ On Windows, use `./mvnw` from Git Bash or `.\mvnw.cmd` from PowerShell. Integrat
 
 ## Module layout
 
-Packages by business module under `com.asktheclass`: `lecture`, `simulator`, `ingestion`, `retrieval`, `summary`, `qa`, `shared`. Each module exposes its public API and events at the package root and hides everything else in `internal`. `ModularityTest` fails the build on a boundary violation.
+Packages by business module under `com.asktheclass`: `lecture`, `simulator`, `ingestion`, `retrieval`, `summary`, `qa`, `shared`, and `transcription` from milestone 7. Each module exposes its public API and events at the package root and hides everything else in `internal`. `ModularityTest` fails the build on a boundary violation.

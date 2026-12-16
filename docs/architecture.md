@@ -1,6 +1,6 @@
 # AskTheClass: MVP architecture and code plan
 
-Last updated: 2026-12-15. Work rules and build commands live in [`CLAUDE.md`](../CLAUDE.md); decisions are recorded in [`docs/adr/`](adr/).
+Last updated: 2026-12-16. Work rules and build commands live in [`CLAUDE.md`](../CLAUDE.md); decisions are recorded in [`docs/adr/`](adr/).
 
 ## Overview and MVP scope
 
@@ -15,9 +15,14 @@ The MVP is a Spring Boot backend that replays a recorded lecture as if it were l
 - An evaluation set with retrieval metrics, run as a test.
 - A floating panel that stays beside the video during the lecture, showing the lecture clock, streamed answers and block summaries (milestone 6, ADR 0008).
 
+**Milestone 7, brought forward from V3**
+
+- Live audio: the panel captures the audio of the tab playing the lecture (or a microphone), cuts it into pieces of about 15 seconds and the backend transcribes them into segments with the `EXTERNAL` feed (ADR 0012).
+- An optional topic and glossary per lecture, set before it starts, to help the transcription spell technical terms and to frame the summaries.
+
 **Out of the MVP**
 
-- Live audio and transcription (V3), possibly as a Chrome extension side panel that captures the tab's audio and posts segments with the `EXTERNAL` feed.
+- Streaming transcription with text in 1 to 2 seconds (OpenAI Realtime API) and a Chrome extension side panel (V3).
 - Lecturer dashboard with question clustering and intent classification (V2).
 - Real authentication: the student is identified by an `X-Student-Id` header.
 - A full frontend: the API is exercised with `.http` files and the floating panel.
@@ -31,7 +36,7 @@ A single Maven project on Spring Boot. Versions below were the latest stable rel
 | Language | Java 25 (LTS) | Records, virtual threads, pattern matching |
 | Framework | Spring Boot 4.2 (Web MVC, Validation, Actuator) | REST API, SSE, health checks |
 | Modularity | Spring Modulith 2.2 (core + `spring-modulith-starter-jdbc` for the event publication registry) | Module boundaries verified in tests, events between modules |
-| AI | Spring AI 2.1 (OpenAI starter; Ollama starter for the `local` profile), added in milestone 3 | Chat, embeddings, provider abstraction |
+| AI | Spring AI 2.1 (OpenAI starter; Ollama starter for the `local` profile), added in milestone 3 | Chat, embeddings, transcription (milestone 7), provider abstraction |
 | Database | PostgreSQL 18 + pgvector extension | Relational data and vector search in one place |
 | Data access | Spring Data JDBC starter; repositories written with `JdbcClient` | Plain SQL, simpler than JPA for `vector` types |
 | Migrations | Flyway | Versioned schema |
@@ -70,6 +75,7 @@ AskTheClass/
     │   ├── AskTheClassApplication.java
     │   ├── lecture/            # lecture: registration, status, lecture clock
     │   ├── simulator/          # .vtt replay at real pace
+    │   ├── transcription/      # milestone 7: audio pieces -> segments
     │   ├── ingestion/          # segments -> chunks
     │   ├── retrieval/          # embeddings + vector search
     │   ├── summary/            # per-block summaries
@@ -116,7 +122,7 @@ Folder rules:
 
 ## Modules, responsibilities and main classes
 
-Six business modules plus `shared`. Modules talk through a small public API or through events; no module reads or writes another module's tables.
+Six business modules plus `shared`; milestone 7 adds a seventh, `transcription`. Modules talk through a small public API or through events; no module reads or writes another module's tables.
 
 ### lecture
 
@@ -125,6 +131,7 @@ Owns the lecture lifecycle and the lecture clock, the current position in millis
 - `LectureService`: creates the lecture, changes its status (`CREATED → LIVE → FINISHED`) through `start(lectureId, feed)`, `startIfCreated(lectureId, feed)` and `finish(lectureId, feed)`, moves the clock forward with `advanceTo(lectureId, feed, positionMs)`, locks a live lecture for a caller's transaction with `lockLive(lectureId, feed)` and exposes `currentPositionMs(lectureId)`.
 - `LectureFeed`: who sends the transcript, `REPLAY` (the simulator) or `EXTERNAL` (a client of the segments API). It is set when the lecture starts and is the lecture's only writer: moving the clock or finishing the lecture from the other feed answers `409`.
 - The clock is the `lecture.position_ms` column, with no in-memory copy: it survives a restart, and reading it is one primary-key lookup per question. Every change reads the row with `SELECT ... FOR UPDATE`, so writers of the same lecture are serialized until commit. The clock never moves backwards.
+- From milestone 7, a lecture may have a `topic` (one or two sentences) and a `glossary` (terms), given when it is created and exposed by `LectureService.get`. Transcription uses the glossary, summaries the topic (ADR 0012).
 - Events: `LectureStarted`, `LectureFinished`.
 
 ### simulator
@@ -135,6 +142,16 @@ Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
 - `LectureReplayer`: on a virtual thread, sends each cue to ingestion **at the cue's end time** (the text only exists once it has been spoken), in order of end time. Delivery times are computed from the replay start divided by the speed factor, so processing time does not accumulate as drift. When the file ends it calls `SegmentIngestionService.finish(lectureId, REPLAY)`. If a delivery fails, the error is logged and the lecture finishes where the replay stopped, so students keep what was said and the lecture does not stay `LIVE` with no one feeding it.
 - `ReplayPacer`: `awaitUntil(Instant)`, the waiting abstraction. Production sleeps; tests use an instant pacer, so a whole `.vtt` replays without `sleep`.
 - `ReplayController`: `POST /lectures/{id}/simulate?speed=10` parses the file first (a bad file leaves the lecture `CREATED`), then calls `LectureService.start(lectureId, REPLAY)` and starts the replayer.
+
+### transcription (milestone 7)
+
+Turns pieces of live audio into segments, as a second source next to the simulator (ADR 0012).
+
+- `AudioController`: `POST /lectures/{id}/audio` receives one piece (WAV, 16 kHz mono, about 15 seconds) and its `offsetMs` from the start of the capture. It answers when the piece is transcribed and ingested, with the segments it created; the panel sends the next piece only then, so pieces of a lecture arrive in order.
+- `PieceTranscriber`: calls Spring AI's `TranscriptionModel` with the lecture's language and a prompt made of the glossary and the end of the previous piece's text (`asktheclass.transcription.previous-text-chars`), so technical terms are spelled consistently. Segments timed by the model are shifted by `offsetMs`; with no timestamps, the whole piece becomes one segment ending at `offsetMs` plus its duration.
+- The segments go through `SegmentIngestionService.ingest(lectureId, EXTERNAL, segment)`: the first one starts a `CREATED` lecture, a piece behind the clock is rejected with `409`, and a replayed lecture answers `409`. No transaction is open while the model is called.
+- The audio is never stored. A piece the model returns empty creates no segment and does not move the clock.
+- With no transcription model configured (the `local` and `test` profiles, unless a test provides a stub), the endpoint answers `503`.
 
 ### ingestion
 
@@ -210,6 +227,7 @@ One migration per table, each table owned by exactly one module. Migrations are 
 | `V6__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
 | `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `model`, `prompt_tokens`, `completion_tokens`, `created_at`, `answered_at` | 4 |
 | `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model`, `prompt_tokens`, `completion_tokens`, `created_at` | 5 |
+| `V9__lecture_context.sql` | `lecture` | lecture | adds `topic text` and `glossary text[]`, both optional | 7 |
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
 
@@ -227,14 +245,15 @@ Why no HNSW: an approximate index over all lectures applies the lecture and posi
 
 ## REST API and SSE
 
-Nine endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
+Nine endpoints cover the MVP; milestone 7 adds a tenth. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
 
 | Method | Route | Module | What it does |
 | --- | --- | --- | --- |
-| POST | `/lectures` | lecture | Creates the lecture (`title`, `sourceUrl`) and returns its id |
+| POST | `/lectures` | lecture | Creates the lecture (`title`, `sourceUrl`; from milestone 7, optional `topic` and `glossary`) and returns its id |
 | GET | `/lectures/{id}` | lecture | Status and current position of the lecture |
 | POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart (field `file`); answers `202 Accepted` |
-| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
+| POST | `/lectures/{id}/segments` | ingestion | Receives an external segment; the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
+| POST | `/lectures/{id}/audio` | transcription | Milestone 7: receives a piece of audio (multipart: `audio` as WAV, `offsetMs`), transcribes it and ingests its segments with the `EXTERNAL` feed; answers with the segments, or `503` with no transcription model |
 | POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries (`summary` events, `id` = block index): those already written, then each new one; used by the floating panel |
@@ -259,6 +278,7 @@ The MVP's only frontend (ADR 0008), added in milestone 6: a static page served b
 - It shows the lecture clock (`GET /lectures/{id}`, read every second), a field to ask a question (`POST /lectures/{id}/questions`, with a student id kept in `localStorage`) and the answers, newest first, streamed from `GET /questions/{id}/stream`. When the citations arrive, `[C1]` markers become links to the moment in the video; invented ids are dropped. A summaries tab lists the block summaries from `GET /lectures/{id}/summaries/stream`, with a count of the new ones.
 - Text from the server or the model is inserted with `textContent`, never as HTML, and only `http` or `https` links are followed.
 - It uses only the public API; the summary stream is the one endpoint added for it.
+- From milestone 7, a third way to start: "Listen to a tab". The student gives the title, the video URL, an optional topic and glossary, and picks the tab playing the lecture. An `AudioWorklet` cuts its audio into pieces of about 15 seconds at a pause between 10 and 20 seconds, skips the silent ones and posts them one at a time to `POST /lectures/{id}/audio`; "Stop" calls `POST /lectures/{id}/finish`. The panel shows that it is listening and how far behind the transcription is.
 
 ## Main flows and events
 
@@ -268,6 +288,7 @@ Two independent flows meet in the database: ingestion stores chunks with embeddi
 flowchart LR
     subgraph Ingestion
         R[LectureReplayer] -->|cue at end time| S[SegmentIngestionService]
+        T[PieceTranscriber, milestone 7] -->|audio piece as segments| S
         S -->|advanceTo| L[LectureService]
         S --> C[Chunker]
         C -->|ChunkCreated| I[ChunkIndexer]
@@ -289,6 +310,7 @@ The same flows in text:
 
 1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file, or when a delivery fails: `SegmentIngestionService.finish` (closes the open chunk) → `LectureService.finish` → `LectureFinished`, in one transaction.
 2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` (the model may reply `NOT_COVERED`) → `token` events over SSE → answer, citations and token counts stored in `question` → `citations` and `done` events.
+3. Live audio (milestone 7): the panel → `POST /lectures/{id}/audio` with a piece and its offset → `PieceTranscriber` (`TranscriptionModel`, prompt with the glossary and the previous text) → segments shifted by the offset → `SegmentIngestionService.ingest` with the `EXTERNAL` feed → the ingestion flow above, unchanged. "Stop" → `POST /lectures/{id}/finish`.
 
 | Event | Published by | Consumed by |
 | --- | --- | --- |
@@ -313,6 +335,8 @@ The `local` profile uses its own database because the vector size changes with t
 
 The OpenAI and Ollama starters are both on the classpath, so each model type names its provider in `spring.ai.model.*`: `openai` by default, `ollama` in `local` and `none` in `test`, where stub beans replace the models. Model types the application does not use (image, audio, moderation) are switched off. Without `OPENAI_API_KEY` the default profile fails at startup.
 
+From milestone 7, transcription (`spring.ai.model.audio.transcription`, `none` until then) is `openai` by default and `none` in `local` (Ollama does not transcribe) and in `test`, where a stub returns scripted text. The OpenAI transcription model is an open point until its price and timestamp support are confirmed.
+
 Own properties, in an `@ConfigurationProperties("asktheclass")` validated at startup:
 
 ```yaml
@@ -330,6 +354,8 @@ asktheclass:
     block-minutes: 10
   simulator:
     default-speed: 1.0
+  transcription:                 # milestone 7
+    previous-text-chars: 200     # end of the previous piece's text, sent in the transcription prompt with the glossary
 ```
 
 Set a monthly spending limit in the OpenAI dashboard before the first real call.
@@ -361,9 +387,18 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 - Metrics: hit@k (a candidate overlapping the answer span is among the first k) and MRR (mean reciprocal rank of the first such candidate); answers by expected outcome, and whether they cite the annotated span; the distance of the nearest chunk, to calibrate `max-distance`. The test fails if a question asked before its answer retrieves or cites it.
 - The test writes `docs/eval-results.md`, so every change to chunking, prompts or `top-k` shows up as a before/after in the Git history. `-Deval.answers=false` measures retrieval only, with no chat call, and updates only its row of the chunk size table: `-Dasktheclass.chunking.target-tokens=150` compares chunk sizes.
 
+**Transcription evaluation (milestone 7)**
+
+- The audio of the MIT lecture is transcribed once, in pieces cut the same way as the panel's, and saved as a `.vtt` next to the human captions (`datasets/lectures/mit-15773-sp24-lec06-embeddings.transcribed.vtt`, under the same CC BY-NC-SA 4.0 license). The audio itself is not committed. Extracting the audio track from the video uses `ffmpeg` on the developer's machine, outside the build.
+- Word error rate of the transcription against the human captions, overall and on the glossary terms, with and without the glossary in the prompt.
+- `RetrievalEvaluationTest` runs again on the transcribed lecture (the same questions and answer spans), so `docs/eval-results.md` shows what transcription errors cost retrieval and answers.
+- The same test, with the topic in the answer prompt and without it: the topic only enters the answer prompt if the questions asked before their answer stay "not covered yet".
+
+Automated tests use a stub `TranscriptionModel`: posting pieces creates segments shifted by their offsets, a piece behind the clock answers `409`, an empty transcription creates nothing, and the glossary and previous text reach the transcription prompt.
+
 ## Implementation roadmap
 
-Six milestones in sequence; each ends with something demonstrable and a tagged commit. AI only enters in milestone 3, after the data flow is tested.
+Seven milestones in sequence; each ends with something demonstrable and a tagged commit. AI only enters in milestone 3, after the data flow is tested. Milestone 7 brings live audio forward from V3 (ADR 0012).
 
 1. **Skeleton**: generated project, `docker-compose` with pgvector (two databases), Flyway with `V1`, `ModularityTest` passing, CI on GitHub Actions.
    - Done when: `./mvnw verify` passes in CI with Testcontainers.
@@ -375,9 +410,11 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
    - Done when: a question sent from an `.http` file gets a streamed answer with clickable citations.
 5. **Block summaries**: `summary`: trigger on 10-minute boundaries and a final summary on `LectureFinished`.
    - Done when: the MIT lecture (1 h 18 min) produces 8 summaries: 7 full blocks while it plays and the partial last one when it finishes.
-6. **Evaluation, floating panel and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, the floating panel with the summary stream, ADRs and a demo GIF of the panel beside the video.
-   - Done when: the README shows the hit@k and MRR table, the demo GIF and the steps to run with and without a key.
+6. **Evaluation, floating panel and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, the floating panel with the summary stream, ADRs and screenshots of the panel.
+   - Done when: the README shows the hit@k and MRR table, screenshots of the panel answering with a citation and listing summaries, and the steps to run with and without a key. The demo GIF moved to milestone 7, so it shows the panel listening to the video rather than replaying its captions.
    - Chunk size: 250 tokens kept after the evaluation (150: MRR 0.759, 250: 0.786, 400: 0.804); 400 is ahead by one question out of 30 and sends 60% more text to the chat model per answer.
+7. **Live audio**: `transcription` module and `POST /lectures/{id}/audio`, tab or microphone capture in the panel with pieces cut at pauses, lecture `topic` and `glossary` (`V9`), the transcription evaluation and the demo GIF (ADR 0012).
+   - Done when: with the MIT lecture playing in a browser tab, the panel listens to it and answers a question with a citation that opens the video at the right minute, shown in the README's demo GIF; `docs/eval-results.md` reports the word error rate of the transcription and hit@k on the transcribed lecture.
 
 ## Recorded decisions and open points
 
@@ -396,6 +433,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 | [0009](adr/0009-exact-search-per-lecture.md) | Exact vector search per lecture, no HNSW index | The lecture and position filter makes an approximate index unreliable, and one lecture is small enough to search exactly |
 | [0010](adr/0010-chunk-buffer-cache.md) | The chunker keeps the open chunk in memory as a cache of the stored segments, rebuilt when it falls out of step | Rebuilding on every segment costs about 600 times more for a real lecture; the stored segments stay the source of truth |
 | [0011](adr/0011-model-decides-not-covered.md) | The chat model decides "not covered yet"; `max-distance` only pre-filters | Distances of "covered" and "said in two minutes" overlap, so no threshold separates them |
+| [0012](adr/0012-live-audio-from-a-tab.md) | Live audio: the panel captures a tab in pieces cut at pauses, the backend transcribes them into `EXTERNAL` segments (milestone 7) | Reuses the existing feed with no new dependency; streaming transcription and a Chrome extension stay in V3 |
 
 **Open points**
 
@@ -404,7 +442,10 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? In the retrieval experiments it found 2 more of 30 answers in the top 3. The evaluation misses 3 of 30 in the top 5 (see `docs/eval-results.md`); measure hybrid search on the same set before adopting it.
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
-- [ ] Floating panel and the video player: pace the replay by the player's time (pause, seek) instead of the wall clock, with the page embedding the player and reporting its position. Without it, the replay and the video start together and drift apart when the video is paused. Decide in milestone 6.
+- [x] Floating panel and the video player: the replay keeps the wall clock, so it drifts from the video when the video is paused. Live audio (milestone 7) follows the video by construction, pauses included, so the replay is not paced by the player.
+- [ ] Transcription model: confirm the current OpenAI model, its price per minute and whether it returns segment timestamps, before milestone 7; allow it in the OpenAI project.
+- [ ] Topic in the answer prompt: adopt it only if the evaluation shows questions asked before their answer stay "not covered yet" with it (ADR 0012).
+- [ ] Transcription slower than real time: if the backlog keeps growing, drop pieces or tell the student; measure in milestone 7 first.
 - [ ] Global and time-based questions ("what have we covered so far?", "what did the professor say at the end?") do poorly with top-k chunks: in the milestone 4 smoke test, the second one cited 01:04:56 for a lecture that ended at 01:17:35. Consider sending the closed block summaries, or the last spans, as extra context.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 

@@ -16,4 +16,4 @@ The `simulator` module replays a `.vtt` file at a configurable speed and feeds e
 - Real-time behavior (the lecture clock, asynchronous indexing, block summaries) is exercised without transcription cost.
 - Speeds such as 10x make a one-hour lecture a six-minute demo.
 - Caption quality matters: YouTube auto-captions repeat lines across cues and need de-duplication; human captions do not.
-- Live audio (V3) plugs into the existing segments endpoint.
+- Live audio plugs into the same ingestion with the `EXTERNAL` feed; milestone 7 brings it forward (ADR 0012). The replay stays for tests, the evaluation and demos without audio.

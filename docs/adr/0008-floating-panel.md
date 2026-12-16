@@ -15,5 +15,5 @@ Milestone 6 adds a floating panel: a static page (HTML, CSS and plain JavaScript
 
 - No new Maven dependency and no Node toolchain: the panel ships inside the same jar.
 - Document Picture-in-Picture only works in Chromium browsers (Chrome, Edge); elsewhere the panel opens as a normal small window.
-- The panel follows the lecture clock, not the video. Unless the replay is paced by the player (an open point), pausing the video makes them drift apart.
-- In V3, the same panel can move into a Chrome extension side panel that captures the tab's audio and posts segments with the `EXTERNAL` feed.
+- During a replay, the panel follows the lecture clock, not the video: pausing the video makes them drift apart. Live audio (milestone 7) removes the drift, because the lecture clock is then the captured audio.
+- Milestone 7 makes the panel capture the audio of the video tab and send it to be transcribed (ADR 0012). A Chrome extension side panel stays in V3.
