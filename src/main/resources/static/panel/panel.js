@@ -6,6 +6,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CITATION = /\[\s*(C\d+(?:\s*[,;]\s*C\d+)*)\s*\]/g;
 const CLOCK_MS = 1000;
 const RETRY_MS = 2000;
+const TRANSCRIPT_MS = 3000;
+// A transcript paragraph gathers what was said in about 20 seconds.
+const PARAGRAPH_MS = 20000;
+const NO_SOUND_MS = 20000;
+const SAVED_FORM = "asktheclass.listen";
+const MIT_EXAMPLE = {
+	title: "Deep Learning for Natural Language: Embeddings",
+	sourceUrl: "https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/",
+	topic: "Word embeddings: why one-hot vectors fall short, how word2vec and GloVe learn vectors that capture meaning, and contextual embeddings",
+	glossary: "one-hot, STIE, word2vec, GloVe, Keras, embedding, co-occurrence matrix, transformer",
+	source: "tab",
+};
 
 // Elements are looked up once: the floating window takes the panel out of this document, so
 // document.getElementById would no longer find them.
@@ -19,6 +31,12 @@ const state = {
 	summaries: new Map(),
 	unseenSummaries: 0,
 	listening: null,
+	status: null,
+	transcriptTimer: null,
+	transcriptAfterMs: 0,
+	transcriptBusy: false,
+	paragraph: null,
+	floating: null,
 };
 
 function formatMs(ms) {
@@ -70,6 +88,7 @@ async function refreshClock() {
 		return;
 	}
 	const lecture = await response.json();
+	state.status = lecture.status;
 	$("lecture-title").textContent = lecture.title;
 	$("lecture-title").title = lecture.title;
 	$("lecture-status").textContent = lecture.status;
@@ -79,14 +98,21 @@ async function refreshClock() {
 
 function follow(lectureId) {
 	clearInterval(state.clockTimer);
+	clearInterval(state.transcriptTimer);
 	state.summaryStream?.close();
 	state.lectureId = lectureId;
+	state.status = null;
 	state.summaries.clear();
+	state.transcriptAfterMs = 0;
+	state.paragraph = null;
 	$("summaries").replaceChildren();
 	$("answers").replaceChildren();
+	$("transcript").replaceChildren();
 	$("answers-empty").hidden = false;
 	$("summaries-empty").hidden = false;
+	$("transcript-empty").hidden = false;
 	$("heard").hidden = true;
+	$("follow").open = false;
 	$("lecture-id").value = lectureId;
 	showError($("setup-error"), "");
 
@@ -99,6 +125,8 @@ function follow(lectureId) {
 	refreshClock();
 	state.clockTimer = setInterval(refreshClock, CLOCK_MS);
 	followSummaries();
+	refreshTranscript();
+	state.transcriptTimer = setInterval(refreshTranscript, TRANSCRIPT_MS);
 	showListening();
 }
 
@@ -155,7 +183,7 @@ function streamAnswer(item, questionId) {
 	});
 }
 
-/** Replaces [C1] markers with links to the moment they cite; ids the server dropped disappear. */
+/** Replaces [C1] markers with buttons that show the span they cite; ids the server dropped disappear. */
 function renderCitations(item, raw, citations) {
 	const byId = new Map(citations.map((citation) => [citation.id, citation]));
 	const answer = item.querySelector(".answer-text");
@@ -166,7 +194,7 @@ function renderCitations(item, raw, citations) {
 		for (const id of match[1].split(/\s*[,;]\s*/)) {
 			const citation = byId.get(id);
 			if (citation) {
-				answer.append(citationLink(citation), " ");
+				answer.append(citationButton(item, citation), " ");
 			}
 		}
 		last = match.index + match[0].length;
@@ -174,18 +202,102 @@ function renderCitations(item, raw, citations) {
 	answer.append(raw.slice(last));
 }
 
-function citationLink(citation) {
-	const href = citation.link && safeLink(citation.link);
-	const element = document.createElement(href ? "a" : "span");
-	element.className = "cite";
-	element.textContent = `▶ ${citation.timestamp}`;
-	element.title = citation.source === "RECENT" ? "Just said" : `From ${citation.timestamp}`;
-	if (href) {
-		element.href = href;
-		element.target = "_blank";
-		element.rel = "noopener noreferrer";
+function citationButton(item, citation) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "cite";
+	button.textContent = `▶ ${citation.timestamp}`;
+	button.title = `Show what was said at ${citation.timestamp}`;
+	button.setAttribute("aria-expanded", "false");
+	button.addEventListener("click", () => toggleQuote(item, citation, button));
+	return button;
+}
+
+/**
+ * Shows what was said in the cited span under the answer, so it can be checked without
+ * leaving the lecture; the video link opens a new tab only on request.
+ */
+function toggleQuote(item, citation, button) {
+	const quote = item.querySelector(".quote");
+	const wasOpen = button.getAttribute("aria-expanded") === "true";
+	item.querySelectorAll(".cite").forEach((other) => other.setAttribute("aria-expanded", "false"));
+	if (wasOpen) {
+		quote.hidden = true;
+		return;
 	}
-	return element;
+	button.setAttribute("aria-expanded", "true");
+	quote.querySelector(".quote-time").textContent = citation.source === "RECENT"
+		? `Just said, from ${citation.timestamp}`
+		: `From ${citation.timestamp} to ${formatMs(citation.endMs)}`;
+	quote.querySelector(".quote-text").textContent = citation.text ?? "";
+	quote.querySelector(".quote-text").hidden = !citation.text;
+	const href = citation.link && safeLink(citation.link);
+	const link = quote.querySelector(".quote-link");
+	link.hidden = !href;
+	if (href) {
+		link.href = href;
+		link.textContent = `Open the video at ${citation.timestamp}`;
+	}
+	quote.hidden = false;
+}
+
+// Transcript
+
+async function refreshTranscript() {
+	if (state.transcriptBusy) {
+		return;
+	}
+	state.transcriptBusy = true;
+	const lectureId = state.lectureId;
+	let received = 0;
+	try {
+		for (let more = true; more && lectureId === state.lectureId;) {
+			const response = await fetch(`/lectures/${lectureId}/transcript?afterMs=${state.transcriptAfterMs}`);
+			if (!response.ok || lectureId !== state.lectureId) {
+				return;
+			}
+			const page = await response.json();
+			addTranscript(page.segments);
+			received += page.segments.length;
+			more = page.more;
+		}
+		// A finished lecture says nothing more.
+		if (state.status === "FINISHED" && received === 0) {
+			clearInterval(state.transcriptTimer);
+		}
+	} catch {
+		// Tried again at the next tick.
+	} finally {
+		state.transcriptBusy = false;
+	}
+}
+
+function addTranscript(segments) {
+	if (segments.length === 0) {
+		return;
+	}
+	const view = $("transcript-view");
+	const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
+	for (const segment of segments) {
+		if (state.paragraph && segment.startMs - state.paragraph.startMs < PARAGRAPH_MS) {
+			state.paragraph.text.append(" " + segment.text);
+		} else {
+			const time = document.createElement("span");
+			time.className = "transcript-time";
+			time.textContent = segment.timestamp;
+			const text = document.createElement("span");
+			text.textContent = segment.text;
+			const item = document.createElement("li");
+			item.append(time, " ", text);
+			$("transcript").append(item);
+			state.paragraph = { startMs: segment.startMs, text };
+		}
+		state.transcriptAfterMs = Math.max(state.transcriptAfterMs, segment.endMs);
+	}
+	$("transcript-empty").hidden = true;
+	if (atBottom) {
+		view.scrollTop = view.scrollHeight;
+	}
 }
 
 // Block summaries
@@ -223,7 +335,7 @@ function addSummary(summary) {
 // Tabs
 
 function selectTab(name) {
-	for (const tab of ["answers", "summaries"]) {
+	for (const tab of ["answers", "transcript", "summaries"]) {
 		const selected = tab === name;
 		$(`tab-${tab}`).setAttribute("aria-selected", String(selected));
 		$(`${tab}-view`).hidden = !selected;
@@ -232,14 +344,33 @@ function selectTab(name) {
 		state.unseenSummaries = 0;
 		$("new-summaries").hidden = true;
 	}
+	if (name === "transcript") {
+		$("transcript-view").scrollTop = $("transcript-view").scrollHeight;
+	}
 }
 
 // Floating window
 
-async function openFloating() {
+/**
+ * Moves the panel into an always-on-top window. Opened right after the share dialog, the
+ * browser may refuse it for lack of a recent click: `automatic` then only reports false.
+ */
+async function openFloating(automatic = false) {
 	const panel = $("panel");
+	if (state.floating && !state.floating.closed) {
+		return true;
+	}
 	if ("documentPictureInPicture" in window) {
-		const floating = await documentPictureInPicture.requestWindow({ width: 400, height: 640 });
+		let floating;
+		try {
+			floating = await documentPictureInPicture.requestWindow({ width: 400, height: 640 });
+		} catch (error) {
+			if (automatic) {
+				return false;
+			}
+			throw error;
+		}
+		state.floating = floating;
 		for (const sheet of document.styleSheets) {
 			const link = floating.document.createElement("link");
 			link.rel = "stylesheet";
@@ -249,12 +380,19 @@ async function openFloating() {
 		floating.document.title = "AskTheClass";
 		floating.document.body.className = "floating";
 		floating.document.body.append(panel);
-		floating.addEventListener("pagehide", () => $("panel-home").append(panel));
-	} else {
-		const url = new URL(location.href);
-		url.searchParams.set("popup", "1");
-		window.open(url, "asktheclass-panel", "popup,width=400,height=640");
+		floating.addEventListener("pagehide", () => {
+			$("panel-home").append(panel);
+			state.floating = null;
+		});
+		return true;
 	}
+	if (automatic) {
+		return false;
+	}
+	const url = new URL(location.href);
+	url.searchParams.set("popup", "1");
+	window.open(url, "asktheclass-panel", "popup,width=400,height=640");
+	return true;
 }
 
 // Replay
@@ -293,6 +431,49 @@ function glossaryTerms(text) {
 	return text.split(/[,\n]/).map((term) => term.trim()).filter(Boolean);
 }
 
+/** The form's values, kept for the next lecture. */
+function saveListenForm(data) {
+	const values = Object.fromEntries(["title", "sourceUrl", "topic", "glossary", "source"].map((name) => [name, data.get(name) ?? ""]));
+	localStorage.setItem(SAVED_FORM, JSON.stringify(values));
+}
+
+function fillListenForm(values) {
+	const form = $("listen-form");
+	for (const name of ["title", "sourceUrl", "topic", "glossary"]) {
+		form.elements[name].value = typeof values[name] === "string" ? values[name] : "";
+	}
+	const source = values.source === "microphone" ? "microphone" : "tab";
+	form.querySelector(`input[name="source"][value="${source}"]`).checked = true;
+}
+
+function restoreListenForm() {
+	try {
+		const saved = JSON.parse(localStorage.getItem(SAVED_FORM));
+		if (saved && typeof saved === "object") {
+			fillListenForm(saved);
+		}
+	} catch {
+		localStorage.removeItem(SAVED_FORM);
+	}
+}
+
+/** Level meter: -60 dBFS (empty) to 0 dBFS (full). */
+function showLevel(rms) {
+	const db = 20 * Math.log10(Math.max(rms, 1e-6));
+	const percent = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+	$("level-fill").style.width = `${percent.toFixed(0)}%`;
+}
+
+/** What to do next once the capture runs: open the floating panel if it is not open, then play. */
+function showNextStep(session, floated) {
+	const play = session.source === "microphone" ? "start the lecture" : "play the video from its start";
+	$("next-step-text").textContent = floated
+		? `Listening. Now ${play}: the floating panel shows what it hears.`
+		: `Listening. Now open the floating panel, then ${play}.`;
+	$("next-float-button").hidden = floated;
+	$("next-step").hidden = false;
+}
+
 async function startListening(form) {
 	showError($("setup-error"), "");
 	if (state.listening) {
@@ -300,13 +481,17 @@ async function startListening(form) {
 		return;
 	}
 	const data = new FormData(form);
-	const session = { lectureId: null, queue: [], sending: false, stopping: false, failed: false, problem: null, started: false };
+	const session = {
+		lectureId: null, source: data.get("source"), queue: [], sending: false, stopping: false, failed: false,
+		problem: null, started: false,
+	};
 	session.listener = new LiveAudio.Listener({
 		onPiece: (piece) => {
 			session.queue.push(piece);
 			sendPieces(session);
 		},
 		onEnded: () => stopListening(),
+		onLevel: showLevel,
 	});
 	try {
 		await session.listener.start(data.get("source"));
@@ -329,12 +514,15 @@ async function startListening(form) {
 		showError($("setup-error"), await problem(created));
 		return;
 	}
+	saveListenForm(data);
 	session.lectureId = (await created.json()).id;
 	session.timer = setInterval(showListening, CLOCK_MS);
 	state.listening = session;
-	$("listen").open = false;
+	$("listen-form").hidden = true;
 	follow(session.lectureId);
 	sendPieces(session);
+	// Opening the floating window needs a recent click; the share dialog may have taken too long.
+	showNextStep(session, await openFloating(true));
 }
 
 async function sendPieces(session) {
@@ -417,6 +605,8 @@ async function stopListening() {
 	}
 	state.listening = null;
 	showListening();
+	$("next-step").hidden = true;
+	$("listen-form").hidden = false;
 	if (session.problem) {
 		showError($("setup-error"), session.problem);
 	}
@@ -427,6 +617,13 @@ function showListening() {
 	const session = state.listening;
 	const visible = Boolean(session) && session.lectureId === state.lectureId;
 	$("listening").hidden = !visible;
+	const silent = visible && !session.stopping && session.listener.silentForMs >= NO_SOUND_MS;
+	$("listening-warning").hidden = !silent;
+	if (silent) {
+		$("listening-warning").textContent = session.source === "microphone"
+			? "No sound from the microphone for 20 seconds."
+			: "No sound from the tab for 20 seconds: is the video playing, and was the tab's audio shared?";
+	}
 	if (!visible) {
 		return;
 	}
@@ -486,8 +683,21 @@ $("question").addEventListener("keydown", (event) => {
 });
 
 $("tab-answers").addEventListener("click", () => selectTab("answers"));
+$("tab-transcript").addEventListener("click", () => selectTab("transcript"));
 $("tab-summaries").addEventListener("click", () => selectTab("summaries"));
-$("float-button").addEventListener("click", () => openFloating().catch((error) => showError($("setup-error"), error.message)));
+for (const button of [$("float-button"), $("next-float-button")]) {
+	button.addEventListener("click", async () => {
+		try {
+			if (await openFloating() && state.listening) {
+				showNextStep(state.listening, true);
+			}
+		} catch (error) {
+			showError($("setup-error"), error.message);
+		}
+	});
+}
+$("mit-example").addEventListener("click", () => fillListenForm(MIT_EXAMPLE));
+restoreListenForm();
 
 const params = new URLSearchParams(location.search);
 if (params.get("popup") === "1") {

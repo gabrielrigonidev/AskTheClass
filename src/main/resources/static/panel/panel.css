@@ -117,7 +117,7 @@ input, textarea {
 	align-items: center;
 }
 
-.row input {
+.row input:not([type="radio"]) {
 	flex: 1 1 20rem;
 	font-family: ui-monospace, monospace;
 }
@@ -148,6 +148,26 @@ fieldset legend {
 	display: inline-flex;
 	gap: 0.3rem;
 	align-items: center;
+}
+
+.next-step {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6rem;
+	margin: 0.8rem 0;
+	padding: 0.6rem 0.8rem;
+	border: 1px solid var(--accent);
+	border-radius: 8px;
+}
+
+.next-step p {
+	margin: 0;
+	flex: 1 1 16rem;
+}
+
+#mit-example {
+	margin-left: 0.3rem;
 }
 
 details summary {
@@ -252,6 +272,32 @@ details summary {
 	background: var(--muted);
 }
 
+.level {
+	width: 3rem;
+	height: 0.4rem;
+	border-radius: 999px;
+	background: var(--border);
+	overflow: hidden;
+}
+
+.level-fill {
+	display: block;
+	height: 100%;
+	width: 0;
+	background: var(--accent);
+	transition: width 0.1s linear;
+}
+
+.listening.stopping .level {
+	visibility: hidden;
+}
+
+.listening-warning {
+	margin: 0;
+	color: var(--warn);
+	font-size: 0.85rem;
+}
+
 .listening-status {
 	flex: 1;
 	color: var(--muted);
@@ -283,6 +329,10 @@ details summary {
 @media (prefers-reduced-motion: reduce) {
 	.listening-dot {
 		animation: none;
+	}
+
+	.level-fill {
+		transition: none;
 	}
 }
 
@@ -378,6 +428,60 @@ details summary {
 	font-family: ui-monospace, monospace;
 	font-size: 0.8rem;
 	white-space: nowrap;
+	padding: 0 0.25rem;
+	border: none;
+	border-radius: 4px;
+	background: none;
+	color: var(--accent);
+}
+
+.cite:hover, .cite[aria-expanded="true"] {
+	background: var(--bg);
+}
+
+/* What a citation quotes, under its answer. */
+
+.quote {
+	margin-top: 0.4rem;
+	padding: 0.4rem 0.6rem;
+	border-left: 3px solid var(--accent);
+	background: var(--bg);
+	font-size: 0.88rem;
+}
+
+.quote p, .quote blockquote {
+	margin: 0 0 0.3rem;
+}
+
+.quote-time {
+	font-family: ui-monospace, monospace;
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+
+.quote-text {
+	max-height: 9.5em;
+	overflow-y: auto;
+}
+
+.quote-link {
+	font-size: 0.85rem;
+}
+
+/* The transcript so far, one paragraph per 20 seconds or so. */
+
+.transcript {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 0.6rem;
+}
+
+.transcript-time {
+	font-family: ui-monospace, monospace;
+	font-size: 0.8rem;
+	color: var(--muted);
 }
 
 .summary-range {

@@ -17,36 +17,31 @@
 	</header>
 
 	<section class="setup" aria-labelledby="setup-title">
-		<h2 id="setup-title">Lecture</h2>
-		<form id="follow-form" class="row">
-			<label for="lecture-id">Lecture id</label>
-			<input id="lecture-id" name="lectureId" required autocomplete="off" spellcheck="false"
-				   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-				   placeholder="00000000-0000-0000-0000-000000000000">
-			<button type="submit">Follow</button>
+		<h2 id="setup-title">Listen to a lecture</h2>
+		<form id="listen-form" class="stack">
+			<p class="hint">Open the lecture video in another tab, at its start. The panel listens to that tab, transcribes what is said and never stores the audio.
+				<button id="mit-example" type="button" class="secondary">Fill in the MIT example</button></p>
+			<label>Title <input name="title" required maxlength="200" placeholder="Deep Learning for Natural Language: Embeddings"></label>
+			<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"></label>
+			<label>Topic, optional <textarea name="topic" rows="2" maxlength="500"
+					placeholder="Word embeddings: how word2vec and GloVe learn vectors that capture meaning"></textarea></label>
+			<label>Glossary, optional: technical terms, separated by commas
+				<input name="glossary" maxlength="2000" placeholder="word2vec, GloVe, Keras, softmax"></label>
+			<fieldset class="row">
+				<legend>Listen to</legend>
+				<label><input type="radio" name="source" value="tab" checked> a browser tab</label>
+				<label><input type="radio" name="source" value="microphone"> the microphone</label>
+			</fieldset>
+			<button type="submit">Start listening</button>
 		</form>
 
-		<details id="listen">
-			<summary>Or listen to a lecture as it plays</summary>
-			<form id="listen-form" class="stack">
-				<label>Title <input name="title" required maxlength="200" placeholder="Deep Learning for Natural Language: Embeddings"></label>
-				<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"></label>
-				<label>Topic, optional <textarea name="topic" rows="2" maxlength="500"
-						placeholder="Word embeddings: how word2vec and GloVe learn vectors that capture meaning"></textarea></label>
-				<label>Glossary, optional: technical terms, separated by commas
-					<input name="glossary" maxlength="2000" placeholder="word2vec, GloVe, Keras, softmax"></label>
-				<fieldset class="row">
-					<legend>Listen to</legend>
-					<label><input type="radio" name="source" value="tab" checked> a browser tab</label>
-					<label><input type="radio" name="source" value="microphone"> the microphone</label>
-				</fieldset>
-				<button type="submit">Start listening</button>
-				<p class="hint">Start at the beginning of the video, so the minutes in the answers match it. In the share dialog, pick the video's tab and keep its audio on. The audio is transcribed and never stored.</p>
-			</form>
-		</details>
+		<div id="next-step" class="next-step" role="status" hidden>
+			<p id="next-step-text"></p>
+			<button id="next-float-button" type="button">Open the floating panel</button>
+		</div>
 
 		<details id="replay">
-			<summary>Or start a replay of a caption file</summary>
+			<summary>Or replay a lecture from its captions</summary>
 			<form id="replay-form" class="stack">
 				<label>Title <input name="title" required maxlength="200" value="Deep Learning for Natural Language: Embeddings"></label>
 				<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"
@@ -54,6 +49,17 @@
 				<label>Captions (.vtt) <input name="file" type="file" accept=".vtt,text/vtt" required></label>
 				<label>Speed <input name="speed" type="number" min="0.1" max="1000" step="0.1" value="1"></label>
 				<button type="submit">Start replay</button>
+			</form>
+		</details>
+
+		<details id="follow">
+			<summary>Or follow a lecture by its id</summary>
+			<form id="follow-form" class="row">
+				<label for="lecture-id" class="visually-hidden">Lecture id</label>
+				<input id="lecture-id" name="lectureId" required autocomplete="off" spellcheck="false"
+					   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+					   placeholder="00000000-0000-0000-0000-000000000000">
+				<button type="submit">Follow</button>
 			</form>
 		</details>
 
@@ -74,9 +80,11 @@
 
 			<div id="listening" class="listening" hidden>
 				<span class="listening-dot" aria-hidden="true"></span>
+				<span class="level" title="Sound level"><span id="level-fill" class="level-fill"></span></span>
 				<span id="listening-status" class="listening-status" role="status">Listening</span>
 				<button id="stop-listening" type="button" class="secondary">Stop</button>
 			</div>
+			<p id="listening-warning" class="listening-warning" role="alert" hidden></p>
 			<p id="heard" class="heard" hidden></p>
 
 			<form id="ask-form" class="ask">
@@ -88,6 +96,7 @@
 
 			<div class="tabs" role="tablist">
 				<button id="tab-answers" type="button" role="tab" aria-selected="true" aria-controls="answers-view">Answers</button>
+				<button id="tab-transcript" type="button" role="tab" aria-selected="false" aria-controls="transcript-view">Transcript</button>
 				<button id="tab-summaries" type="button" role="tab" aria-selected="false" aria-controls="summaries-view">
 					Summaries <span id="new-summaries" class="count" hidden></span>
 				</button>
@@ -96,6 +105,11 @@
 			<section id="answers-view" class="view" role="tabpanel" aria-labelledby="tab-answers">
 				<p id="answers-empty" class="empty">Your questions and their answers appear here.</p>
 				<ol id="answers" class="answers"></ol>
+			</section>
+
+			<section id="transcript-view" class="view" role="tabpanel" aria-labelledby="tab-transcript" hidden>
+				<p id="transcript-empty" class="empty">What the lecturer says appears here, a few seconds after it is said.</p>
+				<ol id="transcript" class="transcript"></ol>
 			</section>
 
 			<section id="summaries-view" class="view" role="tabpanel" aria-labelledby="tab-summaries" hidden>
@@ -111,6 +125,11 @@
 		<p class="question"><span class="asked-at"></span> <span class="question-text"></span></p>
 		<p class="answer-text" aria-live="polite"></p>
 		<p class="answer-status"></p>
+		<div class="quote" hidden>
+			<p class="quote-time"></p>
+			<blockquote class="quote-text"></blockquote>
+			<a class="quote-link" target="_blank" rel="noopener noreferrer" hidden></a>
+		</div>
 	</li>
 </template>
 

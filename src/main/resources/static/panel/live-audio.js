@@ -16,6 +16,8 @@ const LiveAudio = (() => {
 	// Speech: about -40 dBFS. A piece with less than half a second of it is not sent.
 	const SPEECH_RMS = 0.01;
 	const MIN_SPEECH_BLOCKS = 5;
+	// Any sound at all: a muted or paused tab sends exact zeros.
+	const SOUND_RMS = 0.0005;
 
 	function rms(samples) {
 		let sum = 0;
@@ -189,6 +191,13 @@ const LiveAudio = (() => {
 			this.onPiece = onPiece;
 			this.blocks = [];
 			this.offsetSamples = 0;
+			this.level = 0;
+			this.lastSoundMs = 0;
+		}
+
+		/** How long the capture has had no sound at all, in milliseconds. */
+		get silentForMs() {
+			return this.heardMs - this.lastSoundMs;
 		}
 
 		/** Capture time so far, in milliseconds. */
@@ -198,7 +207,12 @@ const LiveAudio = (() => {
 		}
 
 		push(samples) {
-			this.blocks.push({ samples, rms: rms(samples) });
+			const level = rms(samples);
+			this.blocks.push({ samples, rms: level });
+			this.level = level;
+			if (level >= SOUND_RMS) {
+				this.lastSoundMs = this.heardMs;
+			}
 			if (this.blocks.length >= MAX_PIECE_BLOCKS) {
 				this.cut(this.quietestBlock() + 1);
 			} else if (this.blocks.length >= MIN_PIECE_BLOCKS && this.endsInPause()) {
@@ -275,12 +289,13 @@ const LiveAudio = (() => {
 
 	/**
 	 * Listens to a tab or a microphone and calls onPiece for every piece with speech, in
-	 * order, with its audio still being encoded, and onEnded when the browser stops the
-	 * capture (the "Stop sharing" button).
+	 * order, with its audio still being encoded; onLevel with the sound level (RMS) ten times
+	 * a second; and onEnded when the browser stops the capture (the "Stop sharing" button).
 	 */
 	class Listener {
-		constructor({ onPiece, onEnded }) {
+		constructor({ onPiece, onEnded, onLevel }) {
 			this.onEnded = onEnded;
+			this.onLevel = onLevel;
 			this.cutter = new PieceCutter((piece) => onPiece({ ...piece, audio: encode(piece.samples) }));
 			this.context = null;
 			this.stream = null;
@@ -288,6 +303,10 @@ const LiveAudio = (() => {
 
 		get heardMs() {
 			return this.cutter.heardMs;
+		}
+
+		get silentForMs() {
+			return this.cutter.silentForMs;
 		}
 
 		/** Call from a click: the share dialog and the audio context need the user's gesture. */
@@ -303,10 +322,19 @@ const LiveAudio = (() => {
 			}
 			const input = this.context.createMediaStreamSource(new MediaStream(this.stream.getAudioTracks()));
 			const recorder = new AudioWorkletNode(this.context, "piece-recorder");
-			recorder.port.onmessage = (event) => this.cutter.push(event.data);
+			recorder.port.onmessage = (event) => {
+				this.cutter.push(event.data);
+				this.onLevel?.(this.cutter.level);
+			};
 			// The recorder must reach the destination to run; at zero gain nothing is played twice.
 			const mute = new GainNode(this.context, { gain: 0 });
 			input.connect(recorder).connect(mute).connect(this.context.destination);
+			// A browser that only hears silence from the page swaps the sound card for a timer that
+			// falls behind in a background tab, and the capture then loses audio. An inaudible
+			// constant keeps the real sound card.
+			const keepAlive = new ConstantSourceNode(this.context, { offset: 1e-5 });
+			keepAlive.connect(this.context.destination);
+			keepAlive.start();
 			this.stream.getAudioTracks()[0].addEventListener("ended", () => this.onEnded());
 		}
 
