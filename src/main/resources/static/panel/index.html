@@ -6,6 +6,7 @@
 	<title>AskTheClass</title>
 	<link rel="icon" href="data:,">
 	<link rel="stylesheet" href="panel.css">
+	<script src="live-audio.js" defer></script>
 	<script src="panel.js" defer></script>
 </head>
 <body>
@@ -24,6 +25,25 @@
 				   placeholder="00000000-0000-0000-0000-000000000000">
 			<button type="submit">Follow</button>
 		</form>
+
+		<details id="listen">
+			<summary>Or listen to a lecture as it plays</summary>
+			<form id="listen-form" class="stack">
+				<label>Title <input name="title" required maxlength="200" placeholder="Deep Learning for Natural Language: Embeddings"></label>
+				<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"></label>
+				<label>Topic, optional <textarea name="topic" rows="2" maxlength="500"
+						placeholder="Word embeddings: how word2vec and GloVe learn vectors that capture meaning"></textarea></label>
+				<label>Glossary, optional: technical terms, separated by commas
+					<input name="glossary" maxlength="2000" placeholder="word2vec, GloVe, Keras, softmax"></label>
+				<fieldset class="row">
+					<legend>Listen to</legend>
+					<label><input type="radio" name="source" value="tab" checked> a browser tab</label>
+					<label><input type="radio" name="source" value="microphone"> the microphone</label>
+				</fieldset>
+				<button type="submit">Start listening</button>
+				<p class="hint">Start at the beginning of the video, so the minutes in the answers match it. In the share dialog, pick the video's tab and keep its audio on. The audio is transcribed and never stored.</p>
+			</form>
+		</details>
 
 		<details id="replay">
 			<summary>Or start a replay of a caption file</summary>
@@ -51,6 +71,13 @@
 				<span id="lecture-status" class="badge"></span>
 				<time id="lecture-time" class="time">00:00:00</time>
 			</header>
+
+			<div id="listening" class="listening" hidden>
+				<span class="listening-dot" aria-hidden="true"></span>
+				<span id="listening-status" class="listening-status" role="status">Listening</span>
+				<button id="stop-listening" type="button" class="secondary">Stop</button>
+			</div>
+			<p id="heard" class="heard" hidden></p>
 
 			<form id="ask-form" class="ask">
 				<label class="visually-hidden" for="question">Your question</label>

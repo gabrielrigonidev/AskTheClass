@@ -20,6 +20,8 @@ class PanelTest {
 		assertThat(mvc.get().uri("/panel/")).hasForwardedUrl("/panel/index.html");
 		assertThat(mvc.get().uri("/panel/index.html")).hasStatusOk().bodyText().contains("id=\"panel\"");
 		assertThat(mvc.get().uri("/panel/panel.js")).hasStatusOk().bodyText().contains("documentPictureInPicture");
+		assertThat(mvc.get().uri("/panel/live-audio.js")).hasStatusOk().bodyText().contains("getDisplayMedia");
+		assertThat(mvc.get().uri("/panel/piece-recorder.js")).hasStatusOk().bodyText().contains("registerProcessor");
 	}
 
 }

@@ -5,8 +5,12 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CITATION = /\[\s*(C\d+(?:\s*[,;]\s*C\d+)*)\s*\]/g;
 const CLOCK_MS = 1000;
+const RETRY_MS = 2000;
 
-const $ = (id) => document.getElementById(id);
+// Elements are looked up once: the floating window takes the panel out of this document, so
+// document.getElementById would no longer find them.
+const elements = new Map([...document.querySelectorAll("[id]")].map((element) => [element.id, element]));
+const $ = (id) => elements.get(id);
 
 const state = {
 	lectureId: null,
@@ -14,6 +18,7 @@ const state = {
 	summaryStream: null,
 	summaries: new Map(),
 	unseenSummaries: 0,
+	listening: null,
 };
 
 function formatMs(ms) {
@@ -81,6 +86,7 @@ function follow(lectureId) {
 	$("answers").replaceChildren();
 	$("answers-empty").hidden = false;
 	$("summaries-empty").hidden = false;
+	$("heard").hidden = true;
 	$("lecture-id").value = lectureId;
 	showError($("setup-error"), "");
 
@@ -93,6 +99,7 @@ function follow(lectureId) {
 	refreshClock();
 	state.clockTimer = setInterval(refreshClock, CLOCK_MS);
 	followSummaries();
+	showListening();
 }
 
 // Questions and streamed answers
@@ -279,6 +286,163 @@ async function startReplay(form) {
 	follow(id);
 }
 
+// Live audio: the page listens, sends each piece with speech in order, one at a time, and
+// the panel follows the lecture it creates.
+
+function glossaryTerms(text) {
+	return text.split(/[,\n]/).map((term) => term.trim()).filter(Boolean);
+}
+
+async function startListening(form) {
+	showError($("setup-error"), "");
+	if (state.listening) {
+		showError($("setup-error"), "Already listening: stop first");
+		return;
+	}
+	const data = new FormData(form);
+	const session = { lectureId: null, queue: [], sending: false, stopping: false, failed: false, problem: null, started: false };
+	session.listener = new LiveAudio.Listener({
+		onPiece: (piece) => {
+			session.queue.push(piece);
+			sendPieces(session);
+		},
+		onEnded: () => stopListening(),
+	});
+	try {
+		await session.listener.start(data.get("source"));
+	} catch (error) {
+		showError($("setup-error"), error.name === "NotAllowedError" ? "Audio capture was not allowed" : error.message);
+		return;
+	}
+	const created = await fetch("/lectures", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: data.get("title"),
+			sourceUrl: data.get("sourceUrl") || null,
+			topic: data.get("topic") || null,
+			glossary: glossaryTerms(data.get("glossary")),
+		}),
+	});
+	if (!created.ok) {
+		await session.listener.stop();
+		showError($("setup-error"), await problem(created));
+		return;
+	}
+	session.lectureId = (await created.json()).id;
+	session.timer = setInterval(showListening, CLOCK_MS);
+	state.listening = session;
+	$("listen").open = false;
+	follow(session.lectureId);
+	sendPieces(session);
+}
+
+async function sendPieces(session) {
+	if (session.sending || !session.lectureId) {
+		return;
+	}
+	session.sending = true;
+	showListening();
+	while (session.queue.length > 0 && !session.failed) {
+		await sendPiece(session, session.queue[0]);
+		session.queue.shift();
+		showListening();
+	}
+	session.queue.length = 0;
+	session.sending = false;
+	showListening();
+	session.idle?.();
+}
+
+/** Sends one piece; a network error or a server error is retried once. */
+async function sendPiece(session, piece) {
+	// An encoder failure falls back to WAV, which needs no encoder.
+	const audio = await piece.audio.catch(() => LiveAudio.encodeWav(piece.samples));
+	const fileName = audio.type === "audio/ogg" ? "piece.ogg" : "piece.wav";
+	for (let attempt = 1; ; attempt++) {
+		const body = new FormData();
+		body.append("audio", audio, fileName);
+		body.append("offsetMs", String(piece.offsetMs));
+		let response = null;
+		try {
+			response = await fetch(`/lectures/${session.lectureId}/audio`, { method: "POST", body });
+		} catch {
+			// The server could not be reached: retried below.
+		}
+		if (response?.ok) {
+			const { text } = await response.json();
+			if (text) {
+				// The first piece with speech starts the lecture.
+				session.started = true;
+				$("heard").textContent = text;
+				$("heard").hidden = false;
+			}
+			session.problem = null;
+			return;
+		}
+		if (response?.status === 503) {
+			// No transcription model: nothing more can be transcribed.
+			session.problem = await problem(response);
+			session.failed = true;
+			stopListening();
+			return;
+		}
+		if (attempt > 1 || (response && response.status < 500)) {
+			session.problem = response ? await problem(response) : "The server cannot be reached";
+			return;
+		}
+		await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+	}
+}
+
+/** Stops the capture, sends the pieces still waiting and finishes the lecture. */
+async function stopListening() {
+	const session = state.listening;
+	if (!session || session.stopping) {
+		return;
+	}
+	session.stopping = true;
+	showListening();
+	await session.listener.stop();
+	if (session.sending || session.queue.length > 0) {
+		await new Promise((resolve) => {
+			session.idle = resolve;
+			sendPieces(session);
+		});
+	}
+	clearInterval(session.timer);
+	// A lecture that never heard speech has not started, so there is nothing to finish.
+	if (session.started) {
+		await fetch(`/lectures/${session.lectureId}/finish`, { method: "POST" }).catch(() => {});
+	}
+	state.listening = null;
+	showListening();
+	if (session.problem) {
+		showError($("setup-error"), session.problem);
+	}
+	refreshClock();
+}
+
+function showListening() {
+	const session = state.listening;
+	const visible = Boolean(session) && session.lectureId === state.lectureId;
+	$("listening").hidden = !visible;
+	if (!visible) {
+		return;
+	}
+	let status = session.stopping ? "Finishing the lecture…" : `Listening · ${formatMs(session.listener.heardMs)}`;
+	const waiting = session.queue.length - (session.sending ? 1 : 0);
+	if (waiting > 0) {
+		status += ` · ${waiting} waiting`;
+	}
+	if (session.problem) {
+		status += ` · ${session.problem}`;
+	}
+	$("listening-status").textContent = status;
+	$("listening").classList.toggle("stopping", session.stopping);
+	$("stop-listening").disabled = session.stopping;
+}
+
 // Wiring
 
 $("follow-form").addEventListener("submit", (event) => {
@@ -289,6 +453,19 @@ $("follow-form").addEventListener("submit", (event) => {
 $("replay-form").addEventListener("submit", (event) => {
 	event.preventDefault();
 	startReplay(event.target);
+});
+
+$("listen-form").addEventListener("submit", (event) => {
+	event.preventDefault();
+	startListening(event.target);
+});
+
+$("stop-listening").addEventListener("click", () => stopListening());
+
+window.addEventListener("beforeunload", (event) => {
+	if (state.listening) {
+		event.preventDefault();
+	}
 });
 
 $("ask-form").addEventListener("submit", (event) => {
