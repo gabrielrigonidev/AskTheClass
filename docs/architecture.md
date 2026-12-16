@@ -143,8 +143,7 @@ Receives segments, stores the raw text and closes chunks.
 - `SegmentIngestionService`: public API.
   - `ingest(lectureId, feed, segment)`: calls `LectureService.advanceTo(lectureId, feed, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock or from another feed), persists the segment and hands it to the chunker.
   - `finish(lectureId, feed)`: locks the lecture, closes the open chunk and finishes the lecture in one transaction, so segments still arriving wait and are then rejected.
-  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range, as a `TranscriptExcerpt` with its start and end (the source of recent speech; added in milestone 3).
-  - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary; added in milestone 5).
+  - `textBetween(lectureId, fromMs, toMs[, maxTokens])`: raw text of the segments that ended in a time range, as a `TranscriptExcerpt` with its start and end. The source of recent speech (capped at `maxTokens` by dropping the oldest segments) and of block summaries (uncapped). Summaries read segments rather than chunks so the overlap sentence repeated between chunks is summarized once.
 - `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the earliest start of its segments (cues can overlap) to the end of the segment where it ends, and a chunk starts at the earliest start of its sentences. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`, with special tokens such as `<|endoftext|>` counted as ordinary text); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size.
 - The open buffer lives in memory as a cache of what is stored. Rebuilding it from the stored segments on every call would be simpler but quadratic over a lecture (ADR 0010). Under the lecture lock, every call checks that the buffer has taken exactly the stored segments; after a rolled-back transaction or a restart it is rebuilt from `transcript_segment`, and the chunks it closes on the way, already stored, are dropped. Changing the chunking settings while a lecture is live is not supported: the rebuild logs a warning when its chunk count differs from the stored one.
 - `SentenceSplitter`: splits text into sentences (the JDK's `BreakIterator`, no extra dependency).
@@ -154,7 +153,7 @@ Receives segments, stores the raw text and closes chunks.
 
 Embeddings and vector search. The core of the RAG and the main place where NLP is applied. Owns the `chunk_embedding` table, filled from the `ChunkCreated` payload, so it never reads ingestion's tables.
 
-- `ChunkIndexer`: listens to `ChunkCreated`; if the chunk is not indexed yet, generates the embedding with Spring AI's `EmbeddingModel` and inserts it with `ON CONFLICT DO NOTHING`.
+- `ChunkIndexer`: listens to `ChunkCreated` with no transaction; if the chunk is not indexed yet, generates the embedding with Spring AI's `EmbeddingModel` and inserts it with `ON CONFLICT DO NOTHING`. No connection is held while the model is called.
 - `ChunkSearch`: public API.
   - `indexedUpToMs(lectureId, upToMs)`: end of the latest indexed chunk that ended by `upToMs`.
   - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional `RecentSpeech` (start, end, text), which must have ended by `upToMs`. Embeds the question and the recent speech in one batched call, computes the distance to every indexed chunk of the lecture with `end_ms <= :upToMs` (`embedding <=> :q`, exact search, ADR 0009), scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the nearest `k` plus the question embedding (`SearchResult`). It opens no transaction, so no connection is held while the embedding model is called.
@@ -164,11 +163,11 @@ Embeddings and vector search. The core of the RAG and the main place where NLP i
 
 Incremental summary per 10-minute block.
 
-- `BlockSummaryTrigger`: listens to `ChunkCreated`; when a chunk crosses a block boundary, summarizes the block that just ended. On `LectureFinished`, summarizes the partial last block. It reads block chunks through `SegmentIngestionService.chunksBetween`.
-- `BlockSummarizer`: checks whether the block summary already exists before calling the model, builds the prompt from the block's chunks, calls the `ChatClient` and inserts with `ON CONFLICT DO NOTHING`.
+- `BlockSummaryTrigger`: listens to `ChunkCreated`; a chunk that ends past a block boundary means the blocks before it are complete, and those with no summary yet are summarized. On `LectureFinished`, it also summarizes the partial last block. Both listeners run with no transaction (`propagation = NOT_SUPPORTED`), so no connection is held while the model is called.
+- `BlockSummarizer`: under a per-lecture lock, skips blocks that already have a summary or no speech, reads each block's text with `SegmentIngestionService.textBetween`, calls the `ChatClient` (2 to 4 bullet points, only from the transcript) and, in a short transaction, inserts with `ON CONFLICT DO NOTHING` and publishes `BlockSummarized`.
 - `SummaryService`: public API to list the summaries of a lecture.
 - `SummaryStream`: listens to `BlockSummarized` and pushes each new summary to the lecture's open SSE streams, for the floating panel (milestone 6).
-- Event: `BlockSummarized`.
+- Event: `BlockSummarized(lectureId, summary)`.
 
 ### qa
 
@@ -210,7 +209,7 @@ One migration per table, each table owned by exactly one module. Migrations are 
 | `V5__lecture_feed.sql` | `lecture` | lecture | adds `feed` (`REPLAY` or `EXTERNAL`), set when the lecture starts | 2 |
 | `V6__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
 | `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `model`, `prompt_tokens`, `completion_tokens`, `created_at`, `answered_at` | 4 |
-| `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model` | 5 |
+| `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model`, `prompt_tokens`, `completion_tokens`, `created_at` | 5 |
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
 
@@ -372,7 +371,7 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
 4. **Questions with RAG**: `qa`: prompt with numbered candidates, SSE streaming, timestamp citations, "not covered yet" short-circuit, reconnect without a second model call.
    - Done when: a question sent from an `.http` file gets a streamed answer with clickable citations.
 5. **Block summaries**: `summary`: trigger on 10-minute boundaries and a final summary on `LectureFinished`.
-   - Done when: a 1-hour lecture at 10x produces 6 summaries.
+   - Done when: the MIT lecture (1 h 18 min) produces 8 summaries: 7 full blocks while it plays and the partial last one when it finishes.
 6. **Evaluation, floating panel and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, the floating panel with the summary stream, ADRs and a demo GIF of the panel beside the video.
    - Done when: the README shows the hit@k and MRR table, the demo GIF and the steps to run with and without a key.
 
