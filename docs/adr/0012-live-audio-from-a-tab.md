@@ -19,8 +19,9 @@ Options considered:
 Option 1, as milestone 7, brought forward from V3.
 
 - **Capture, in the panel:** `getDisplayMedia` with the tab's audio (the student picks the video tab and keeps "share tab audio" on), or `getUserMedia` for a microphone in a room. An `AudioWorklet` reads the audio as 16 kHz mono PCM.
-- **Pieces:** about 15 seconds each, cut at a pause between 10 and 20 seconds, so no word is split and pieces need no overlap. A piece with no speech, measured by its signal level, is not sent: transcription models tend to invent sentences in silence. Each piece is sent as WAV with its offset from the start of the capture, one at a time and in order.
-- **Transcription, in a new `transcription` module:** `POST /lectures/{id}/audio` calls the `TranscriptionModel` with a prompt made of the lecture's glossary and the end of the previous piece's text, so technical terms are spelled consistently. Each segment the model times becomes a `Segment` shifted by the piece's offset; if the model returns no timestamps, the whole piece is one segment. The segments go through `SegmentIngestionService.ingest` with the `EXTERNAL` feed, and the rest of the system works unchanged.
+- **Pieces:** about 15 seconds each, cut at a pause between 10 and 20 seconds, so no word is split and pieces need no overlap. A piece with no speech, measured by its signal level, is not sent: silence is billed like speech, and transcription models can invent sentences in it. Each piece is sent as WAV with its offset from the start of the capture, one at a time and in order.
+- **Model: OpenAI `gpt-transcribe`**, the model OpenAI recommends for recorded speech, at US$ 0.0045 per minute of audio. `whisper-1`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` shut down on 2027-02-26, and `gpt-live-transcribe` (US$ 0.017 per minute) belongs to the streaming session of option 2.
+- **Transcription, in a new `transcription` module:** `POST /lectures/{id}/audio` calls Spring AI's `TranscriptionModel` with the lecture's language and a prompt made of the lecture's glossary and the end of the previous piece's text, so technical terms are spelled consistently. `gpt-transcribe` returns text with no timestamps, so each piece becomes one `Segment`, from its offset to its offset plus its duration. The segments go through `SegmentIngestionService.ingest` with the `EXTERNAL` feed, and the rest of the system works unchanged.
 - **No model call inside a transaction**, as everywhere else: the piece is transcribed first, then ingested.
 - **The audio is never stored**, only its text.
 - **No new dependency:** the OpenAI starter already ships the transcription model; it is switched on with `spring.ai.model.audio.transcription`.
@@ -30,8 +31,11 @@ The lecture also gets an optional `topic` (one or two sentences) and `glossary` 
 ## Consequences
 
 - The panel follows the video by construction, pauses included: the lecture clock is the captured audio time.
-- About 15 to 20 seconds pass between speech and its text. Recent speech covers what is transcribed but not yet chunked; nothing covers what is not transcribed yet.
-- Transcription is billed per minute of audio and becomes the largest cost per lecture. The model and its price are confirmed before implementation.
+- Speech becomes text when its piece ends plus the transcription time: up to about 20 seconds after it is said. Recent speech covers what is transcribed but not yet chunked; nothing covers what is not transcribed yet.
+- Measured before implementation, on a 16-second piece of synthesized lecture speech: `gpt-transcribe` took 1.1 to 1.6 seconds (4.7 on the first call), wrote every technical term correctly and followed the glossary's spelling (`word2vec`, not `Word2Vec`); 5 seconds of silence returned empty text, with or without a prompt; `language` was accepted, and `verbose_json` was refused.
+- One segment per piece makes timestamps as precise as a piece, about 15 seconds. A chunk already spans one to two minutes, so a citation moves by at most one piece.
+- Transcription is billed per minute of audio and becomes the largest cost per lecture: about US$ 0.35 for the 78-minute MIT lecture, less the skipped silences.
+- Spring AI 2.1's transcription options have no `keywords`, the `gpt-transcribe` parameter meant for a glossary, so the glossary goes in the prompt. If the evaluation shows glossary terms still misspelled, the OpenAI SDK (already on the classpath through Spring AI) can send `keywords` directly.
 - Tab audio capture works in Chromium browsers (Chrome, Edge). The `local` profile has no transcription model, so the audio endpoint answers that it is not available.
 - If transcribing a piece takes longer than the piece lasts, the backlog grows; the panel shows how far behind the text is.
 - The human captions of the MIT lecture become a reference: the transcription can be measured (word error rate), and the evaluation questions can be run on the transcribed lecture to show what transcription errors cost the answers.

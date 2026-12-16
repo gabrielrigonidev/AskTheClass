@@ -149,7 +149,7 @@ Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
 Turns pieces of live audio into segments, as a second source next to the simulator (ADR 0012).
 
 - `AudioController`: `POST /lectures/{id}/audio` receives one piece (WAV, 16 kHz mono, about 15 seconds) and its `offsetMs` from the start of the capture. It answers when the piece is transcribed and ingested, with the segments it created; the panel sends the next piece only then, so pieces of a lecture arrive in order.
-- `PieceTranscriber`: calls Spring AI's `TranscriptionModel` with the lecture's language and a prompt made of the glossary and the end of the previous piece's text (`asktheclass.transcription.previous-text-chars`), so technical terms are spelled consistently. Segments timed by the model are shifted by `offsetMs`; with no timestamps, the whole piece becomes one segment ending at `offsetMs` plus its duration.
+- `PieceTranscriber`: calls Spring AI's `TranscriptionModel` (OpenAI `gpt-transcribe`) with the lecture's language and a prompt made of the glossary and the end of the previous piece's text (`asktheclass.transcription.previous-text-chars`), so technical terms are spelled consistently. `gpt-transcribe` returns text without timestamps, so each piece becomes one segment, from `offsetMs` to `offsetMs` plus its duration.
 - The segments go through `SegmentIngestionService.ingest(lectureId, EXTERNAL, segment)`: the first one starts a `CREATED` lecture, a piece behind the clock is rejected with `409`, and a replayed lecture answers `409`. No transaction is open while the model is called.
 - The audio is never stored. A piece the model returns empty creates no segment and does not move the clock.
 - With no transcription model configured (the `local` and `test` profiles, unless a test provides a stub), the endpoint answers `503`.
@@ -338,7 +338,7 @@ The `local` profile uses its own database because the vector size changes with t
 
 The OpenAI and Ollama starters are both on the classpath, so each model type names its provider in `spring.ai.model.*`: `openai` by default, `ollama` in `local` and `none` in `test`, where stub beans replace the models. Model types the application does not use (image, audio, moderation) are switched off. Without `OPENAI_API_KEY` the default profile fails at startup.
 
-From milestone 7, transcription (`spring.ai.model.audio.transcription`, `none` until then) is `openai` by default and `none` in `local` (Ollama does not transcribe) and in `test`, where a stub returns scripted text. The OpenAI transcription model is an open point until its price and timestamp support are confirmed.
+From milestone 7, transcription (`spring.ai.model.audio.transcription`, `none` until then) is `openai` by default and `none` in `local` (Ollama does not transcribe) and in `test`, where a stub returns scripted text. The OpenAI model is `gpt-transcribe` (`spring.ai.openai.audio.transcription.model`), at US$ 0.0045 per minute of audio, about US$ 0.35 for the 78-minute MIT lecture (ADR 0012).
 
 Own properties, in an `@ConfigurationProperties("asktheclass")` validated at startup:
 
@@ -447,9 +447,10 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
 - [x] Floating panel and the video player: the replay keeps the wall clock, so it drifts from the video when the video is paused. Live audio (milestone 7) follows the video by construction, pauses included, so the replay is not paced by the player.
-- [ ] Transcription model: confirm the current OpenAI model, its price per minute and whether it returns segment timestamps, before milestone 7; allow it in the OpenAI project.
+- [x] Transcription model: OpenAI `gpt-transcribe`, US$ 0.0045 per minute, allowed in the OpenAI project. It returns text without timestamps (`verbose_json` is refused), so each audio piece is one segment. On a 16-second synthesized piece it took 1.1 to 1.6 seconds, followed the glossary's spelling, and returned empty text for silence (ADR 0012). `whisper-1` and the `gpt-4o-*-transcribe` models shut down on 2027-02-26.
+- [ ] Glossary as `keywords`: `gpt-transcribe` has a `keywords` parameter that Spring AI 2.1 does not expose, so the glossary goes in the prompt. Send `keywords` through the OpenAI SDK only if the transcription evaluation shows glossary terms still misspelled.
 - [ ] Topic in the answer prompt: adopt it only if the evaluation shows questions asked before their answer stay "not covered yet" with it (ADR 0012).
-- [ ] Transcription slower than real time: if the backlog keeps growing, drop pieces or tell the student; measure in milestone 7 first.
+- [ ] Transcription slower than real time: unlikely, since a 16-second piece took 1.1 to 1.6 seconds; if the backlog keeps growing on a real lecture, drop pieces or tell the student.
 - [ ] Global and time-based questions ("what have we covered so far?", "what did the professor say at the end?") do poorly with top-k chunks: in the milestone 4 smoke test, the second one cited 01:04:56 for a lecture that ended at 01:17:35. Consider sending the closed block summaries, or the last spans, as extra context.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
