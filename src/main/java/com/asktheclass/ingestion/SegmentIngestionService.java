@@ -75,6 +75,15 @@ public class SegmentIngestionService {
 
 	/**
 	 * What was said in a time range: the segments that ended after {@code fromMs} and by
+	 * {@code toMs}, joined in order. Empty when no segment ended in the range.
+	 */
+	@Transactional(readOnly = true)
+	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs) {
+		return textBetween(lectureId, fromMs, toMs, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * What was said in a time range: the segments that ended after {@code fromMs} and by
 	 * {@code toMs}, joined in order. When they add up to more than {@code maxTokens}, the
 	 * oldest segments are dropped, so the excerpt keeps the newest speech and its start
 	 * stays exact; the newest segment is always kept. Empty when no segment ended in the

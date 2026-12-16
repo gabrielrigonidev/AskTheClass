@@ -16,7 +16,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("asktheclass")
 public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunking chunking,
-		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Simulator simulator) {
+		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Summary summary, @Valid @NotNull Simulator simulator) {
 
 	/**
 	 * @param embeddingDimensions size of the embedding vectors; also the Flyway placeholder
@@ -41,6 +41,17 @@ public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunk
 	 */
 	public record Retrieval(@Min(1) @Max(50) int topK,
 			@DecimalMin("0.0") @DecimalMax("2.0") double maxDistance, @Min(20) int recentMaxTokens) {
+	}
+
+	/**
+	 * @param blockMinutes length of the lecture blocks that get a summary each
+	 */
+	public record Summary(@Min(1) @Max(60) int blockMinutes) {
+
+		public long blockMs() {
+			return blockMinutes * 60_000L;
+		}
+
 	}
 
 	/**

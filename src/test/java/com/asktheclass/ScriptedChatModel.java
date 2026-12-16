@@ -17,8 +17,11 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * A chat model that streams the pieces a test scripts, counts its calls and keeps the
- * prompts it received. Like OpenAI, it reports token usage in a last response with no text.
+ * A chat model that streams the pieces a test scripts and keeps the prompts it received. Like
+ * OpenAI, it reports token usage in a last response with no text.
+ * <p>
+ * Calls are counted by prompt content: listeners of other tests may still call the model in
+ * the background, so a test counts only the prompts that carry its own text.
  */
 public class ScriptedChatModel implements ChatModel {
 
@@ -26,8 +29,6 @@ public class ScriptedChatModel implements ChatModel {
 
 	private static final Function<Prompt, Flux<String>> DEFAULT = prompt -> Flux.just("The lecturer ", "covered ",
 			"this ", "[C1].");
-
-	private final AtomicInteger calls = new AtomicInteger();
 
 	private final List<Prompt> prompts = new CopyOnWriteArrayList<>();
 
@@ -44,29 +45,34 @@ public class ScriptedChatModel implements ChatModel {
 	}
 
 	public void reset() {
-		calls.set(0);
 		prompts.clear();
 		script = DEFAULT;
 	}
 
-	public int calls() {
-		return calls.get();
+	/** Calls whose prompt (system and user text) contains {@code text}. */
+	public long callsContaining(String text) {
+		return prompts.stream().filter(prompt -> prompt.getContents().contains(text)).count();
 	}
 
-	/** System and user text of the last prompt. */
-	public String lastPrompt() {
-		return prompts.getLast().getContents();
+	/** System and user text of the last prompt that contains {@code text}. */
+	public String lastPromptContaining(String text) {
+		return prompts.reversed()
+			.stream()
+			.map(Prompt::getContents)
+			.filter(contents -> contents.contains(text))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("No prompt contains: " + text));
 	}
 
 	@Override
 	public ChatResponse call(Prompt prompt) {
-		String text = stream(prompt).map(ScriptedChatModel::textOf).collect(Collectors.joining()).block();
-		return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+		List<ChatResponse> responses = stream(prompt).collectList().block();
+		String text = responses.stream().map(ScriptedChatModel::textOf).collect(Collectors.joining());
+		return new ChatResponse(List.of(new Generation(new AssistantMessage(text))), responses.getLast().getMetadata());
 	}
 
 	@Override
 	public Flux<ChatResponse> stream(Prompt prompt) {
-		calls.incrementAndGet();
 		prompts.add(prompt);
 		AtomicInteger pieces = new AtomicInteger();
 		int promptTokens = prompt.getContents().length() / 4;

@@ -9,6 +9,7 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 
 /**
  * Embeds every new chunk. Runs asynchronously after the ingestion transaction commits, so
@@ -28,7 +29,11 @@ class ChunkIndexer {
 		this.embeddings = embeddings;
 	}
 
-	@ApplicationModuleListener
+	/**
+	 * Runs with no transaction: the check and the insert are single statements, and no
+	 * connection is held while the embedding model is called.
+	 */
+	@ApplicationModuleListener(propagation = Propagation.NOT_SUPPORTED)
 	void on(ChunkCreated chunk) {
 		if (embeddings.exists(chunk.chunkId())) {
 			log.debug("Chunk {} is already indexed", chunk.chunkId());

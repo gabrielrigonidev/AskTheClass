@@ -67,5 +67,7 @@ asktheclass:
     # Whether a near question is covered yet is decided by the model (ADR 0011).
     max-distance: 0.75
     recent-max-tokens: 600 # cap for the recent-speech candidate
+  summary:
+    block-minutes: 10
   simulator:
     default-speed: 1.0

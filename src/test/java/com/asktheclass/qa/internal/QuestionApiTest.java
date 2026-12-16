@@ -104,14 +104,15 @@ class QuestionApiTest {
 		long startSeconds = citation.get("startMs").asLong() / 1000;
 		assertThat(citation.get("link").asString()).isEqualTo(SOURCE_URL + "#t=" + startSeconds);
 		// The cited span is the one the prompt numbered C1.
-		assertThat(chatModel.lastPrompt()).contains("[C1] " + citation.get("timestamp").asString() + " to ");
+		assertThat(chatModel.lastPromptContaining("weigh the tokens"))
+			.contains("[C1] " + citation.get("timestamp").asString() + " to ");
 
 		JsonNode done = only(events, "done");
 		assertThat(done.get("status").asString()).isEqualTo("ANSWERED");
 		assertThat(done.get("promptTokens").asInt()).isPositive();
 		assertThat(done.get("completionTokens").asInt()).isEqualTo(4);
 		assertThat(events.getLast().name()).isEqualTo("done");
-		assertThat(chatModel.calls()).isEqualTo(1);
+		assertThat(chatModel.callsContaining("weigh the tokens")).isEqualTo(1);
 
 		Map<String, Object> row = row(question);
 		assertThat(row).containsEntry("status", "ANSWERED")
@@ -130,7 +131,7 @@ class QuestionApiTest {
 		assertThat(text(events)).isEqualTo(AnswerGenerator.NOT_COVERED_ANSWER);
 		assertThat(only(events, "citations").get("citations")).isEmpty();
 		assertThat(only(events, "done").get("status").asString()).isEqualTo("NOT_COVERED");
-		assertThat(chatModel.calls()).isZero();
+		assertThat(chatModel.callsContaining("Which river crosses Paris?")).isZero();
 		assertThat(row(question)).containsEntry("status", "NOT_COVERED").containsEntry("has_embedding", true);
 	}
 
@@ -149,7 +150,7 @@ class QuestionApiTest {
 		JsonNode done = only(events, "done");
 		assertThat(done.get("status").asString()).isEqualTo("NOT_COVERED");
 		assertThat(done.get("completionTokens").asInt()).isEqualTo(2);
-		assertThat(chatModel.calls()).isEqualTo(1);
+		assertThat(chatModel.callsContaining("How many attention heads")).isEqualTo(1);
 	}
 
 	@Test
@@ -178,7 +179,7 @@ class QuestionApiTest {
 		// Recent speech runs from the end of the last indexed chunk to the question.
 		assertThat(citation.get("endMs").asLong()).isEqualTo(POSITION_MS);
 		assertThat(citation.get("startMs").asLong()).isLessThanOrEqualTo(POSITION_MS - SENTENCE_MS);
-		assertThat(chatModel.lastPrompt())
+		assertThat(chatModel.lastPromptContaining("positional encoding add"))
 			.contains("[C1] " + citation.get("timestamp").asString() + " to 00:01:50, just said:")
 			.contains("Positional encoding adds order information");
 	}
@@ -197,7 +198,7 @@ class QuestionApiTest {
 
 		assertThat(posted).bodyJson().extractingPath("askedAtMs").asNumber().isEqualTo((int) POSITION_MS);
 		assertThat(only(events, "done").get("status").asString()).isEqualTo("ANSWERED");
-		assertThat(chatModel.lastPrompt()).doesNotContain("every transformer layer");
+		assertThat(chatModel.lastPromptContaining("weigh the tokens")).doesNotContain("every transformer layer");
 		assertThat(row(questionId(posted))).containsEntry("asked_at_ms", POSITION_MS);
 	}
 
@@ -220,7 +221,7 @@ class QuestionApiTest {
 		assertThat(second.get().getLast()).isInstanceOf(AnswerEvent.Done.class);
 		// A third client opens the stream after the end: it is served from the database.
 		assertThat(text(stream(question))).isEqualTo("Embeddings map words to vectors [C1].");
-		assertThat(chatModel.calls()).isEqualTo(1);
+		assertThat(chatModel.callsContaining("What do word embeddings map?")).isEqualTo(1);
 	}
 
 	@Test
