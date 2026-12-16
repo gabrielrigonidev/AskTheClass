@@ -70,7 +70,7 @@ class BlockSummaryTest {
 
 	@Test
 	void summarizesEachBlockOnceTheLectureMovesPastIt() {
-		LectureId id = lectures.create("Summaries", null).id();
+		LectureId id = lectures.create("Summaries", null, "Vectors that represent words", List.of()).id();
 		lectures.start(id, LectureFeed.EXTERNAL);
 		for (int minute = 1; minute <= MINUTES; minute++) {
 			ingestion.ingest(id, LectureFeed.EXTERNAL, new Segment((minute - 1) * MINUTE_MS, minute * MINUTE_MS,
@@ -81,6 +81,7 @@ class BlockSummaryTest {
 		await().atMost(Duration.ofSeconds(30)).until(() -> summaries.list(id).size() == 2);
 		String secondBlock = chatModel.lastPromptContaining("from 00:10:00 to 00:20:00");
 		assertThat(secondBlock).contains("In minute 11,", "In minute 20,")
+			.contains("Lecture topic: Vectors that represent words")
 			.doesNotContain("In minute 10,", "In minute 21,");
 
 		ingestion.finish(id, LectureFeed.EXTERNAL);
@@ -113,6 +114,7 @@ class BlockSummaryTest {
 					"In minute %d, the %s lecture explains one more idea about vectors.".formatted(minute, topic)));
 		}
 		await().atMost(Duration.ofSeconds(30)).until(() -> summaries.list(id).size() == 2);
+		assertThat(chatModel.lastPromptContaining(topic)).doesNotContain("Lecture topic:");
 
 		// A panel opens the stream: it gets the two stored summaries, then waits.
 		CompletableFuture<List<BlockSummary>> received = stream.stream(id).take(3).collectList().toFuture();

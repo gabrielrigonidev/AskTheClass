@@ -5,6 +5,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import com.asktheclass.ingestion.SegmentIngestionService;
 import com.asktheclass.ingestion.TranscriptExcerpt;
+import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
 import com.asktheclass.shared.Timestamps;
 import com.asktheclass.summary.BlockSummarized;
@@ -34,6 +35,7 @@ class BlockSummarizer {
 
 			Rules:
 			- Use only the transcript. Do not add facts from your own knowledge.
+			- A lecture topic, when given, only helps you read the transcript: do not summarize it or add facts from it.
 			- Write 2 to 4 short bullet points, each starting with "- ", in at most 90 words in total.
 			- Plain text: no other Markdown, no LaTeX.
 			- Write in the language of the transcript.
@@ -46,6 +48,8 @@ class BlockSummarizer {
 
 	private final SegmentIngestionService ingestion;
 
+	private final LectureService lectures;
+
 	private final BlockSummaryRepository summaries;
 
 	private final ChatClient chat;
@@ -54,9 +58,10 @@ class BlockSummarizer {
 
 	private final ApplicationEventPublisher events;
 
-	BlockSummarizer(SegmentIngestionService ingestion, BlockSummaryRepository summaries, ChatClient.Builder chat,
-			TransactionTemplate transaction, ApplicationEventPublisher events) {
+	BlockSummarizer(SegmentIngestionService ingestion, LectureService lectures, BlockSummaryRepository summaries,
+			ChatClient.Builder chat, TransactionTemplate transaction, ApplicationEventPublisher events) {
 		this.ingestion = ingestion;
+		this.lectures = lectures;
 		this.summaries = summaries;
 		this.chat = chat.build();
 		this.transaction = transaction;
@@ -72,10 +77,11 @@ class BlockSummarizer {
 		lock.lock();
 		try {
 			Set<Integer> done = summaries.summarizedBlocks(lectureId);
+			String topic = lectures.get(lectureId).topic();
 			for (Blocks.Block block : blocks) {
 				if (!done.contains(block.index())) {
 					ingestion.textBetween(lectureId, block.startMs(), block.endMs())
-						.ifPresent(text -> summarize(lectureId, block, text));
+						.ifPresent(text -> summarize(lectureId, topic, block, text));
 				}
 			}
 		}
@@ -84,8 +90,9 @@ class BlockSummarizer {
 		}
 	}
 
-	private void summarize(LectureId lectureId, Blocks.Block block, TranscriptExcerpt text) {
-		String user = "Lecture block from %s to %s:\n\n%s".formatted(Timestamps.format(block.startMs()),
+	private void summarize(LectureId lectureId, String topic, Blocks.Block block, TranscriptExcerpt text) {
+		String context = (topic != null) ? "Lecture topic: %s\n\n".formatted(topic) : "";
+		String user = context + "Lecture block from %s to %s:\n\n%s".formatted(Timestamps.format(block.startMs()),
 				Timestamps.format(block.endMs()), text.text());
 		ChatResponse response = chat.prompt().system(SYSTEM).user(user).call().chatResponse();
 		String summary = (response != null && response.getResult() != null)

@@ -3,6 +3,7 @@ package com.asktheclass.lecture;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 
 import com.asktheclass.lecture.internal.LectureRepository;
@@ -40,7 +41,16 @@ public class LectureService {
 
 	@Transactional
 	public Lecture create(String title, String sourceUrl) {
-		Lecture lecture = Lecture.created(LectureId.random(), title, sourceUrl, now());
+		return create(title, sourceUrl, null, List.of());
+	}
+
+	/**
+	 * Creates a lecture that has not started yet. {@code topic} and {@code glossary} are
+	 * optional: blank terms and repeats are dropped.
+	 */
+	@Transactional
+	public Lecture create(String title, String sourceUrl, String topic, List<String> glossary) {
+		Lecture lecture = Lecture.created(LectureId.random(), title, sourceUrl, topic, glossary, now());
 		lectures.insert(lecture);
 		return lecture;
 	}

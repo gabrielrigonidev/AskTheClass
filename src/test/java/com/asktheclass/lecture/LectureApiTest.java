@@ -34,6 +34,36 @@ class LectureApiTest {
 	}
 
 	@Test
+	void keepsTheTopicAndTheGlossaryWithoutBlanksOrRepeats() {
+		String location = mvc.post().uri("/lectures").contentType(MediaType.APPLICATION_JSON).content("""
+				{"title": "Embeddings", "topic": "  Word embeddings and how they are trained ",
+				 "glossary": [" GloVe", "word2vec", "GloVe", " "]}
+				""").exchange().getResponse().getHeader("Location");
+
+		assertThat(mvc.get().uri(location)).hasStatusOk().bodyJson().satisfies(json -> {
+			assertThat(json).extractingPath("$.topic").isEqualTo("Word embeddings and how they are trained");
+			assertThat(json).extractingPath("$.glossary").asArray().containsExactly("GloVe", "word2vec");
+		});
+	}
+
+	@Test
+	void aLectureWithNoContextHasAnEmptyGlossary() {
+		UUID id = ApiTestSupport.createLecture(mvc, "No context");
+
+		assertThat(mvc.get().uri("/lectures/{id}", id)).hasStatusOk().bodyJson().satisfies(json -> {
+			assertThat(json).extractingPath("$.topic").isNull();
+			assertThat(json).extractingPath("$.glossary").asArray().isEmpty();
+		});
+	}
+
+	@Test
+	void aGlossaryTermTooLongIsRejected() {
+		assertThat(mvc.post().uri("/lectures").contentType(MediaType.APPLICATION_JSON).content("""
+				{"title": "Long term", "glossary": ["%s"]}
+				""".formatted("x".repeat(81)))).hasStatus(HttpStatus.BAD_REQUEST);
+	}
+
+	@Test
 	void unknownLectureIsANotFoundProblem() {
 		assertThat(mvc.get().uri("/lectures/{id}", UUID.randomUUID())).hasStatus(HttpStatus.NOT_FOUND)
 			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)

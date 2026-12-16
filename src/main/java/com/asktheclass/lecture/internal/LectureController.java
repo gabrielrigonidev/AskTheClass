@@ -2,6 +2,7 @@ package com.asktheclass.lecture.internal;
 
 import java.net.URI;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import com.asktheclass.lecture.Lecture;
@@ -36,10 +37,12 @@ class LectureController {
 	@PostMapping
 	@Operation(summary = "Create a lecture", description = """
 			Creates a lecture that has not started yet. `sourceUrl` is the lecture video: answers \
-			link each citation to its moment in it.""")
+			link each citation to its moment in it. `topic` and `glossary` are optional: the glossary \
+			helps the live transcription spell technical terms, and the topic frames the summaries.""")
 	@ApiResponse(responseCode = "201", description = "Created; `Location` points to the lecture")
 	ResponseEntity<LectureResponse> create(@Valid @RequestBody CreateLectureRequest request) {
-		Lecture lecture = lectures.create(request.title().strip(), request.sourceUrl());
+		Lecture lecture = lectures.create(request.title().strip(), request.sourceUrl(), request.topic(),
+				request.glossary());
 		return ResponseEntity.created(URI.create("/lectures/" + lecture.id())).body(LectureResponse.of(lecture));
 	}
 
@@ -51,7 +54,12 @@ class LectureController {
 		return LectureResponse.of(lectures.get(LectureId.of(id)));
 	}
 
-	record CreateLectureRequest(@NotBlank @Size(max = 200) String title, @Size(max = 2000) String sourceUrl) {
+	/**
+	 * @param topic what the lecture is about, in a sentence or two
+	 * @param glossary technical terms of the lecture, spelled as they should be written
+	 */
+	record CreateLectureRequest(@NotBlank @Size(max = 200) String title, @Size(max = 2000) String sourceUrl,
+			@Size(max = 500) String topic, @Size(max = 50) List<@Size(max = 80) String> glossary) {
 	}
 
 	/**
@@ -60,13 +68,14 @@ class LectureController {
 	 * @param position the lecture clock formatted as {@code hh:mm:ss}
 	 */
 	record LectureResponse(UUID id, String title, String sourceUrl, String status, String feed, long positionMs,
-			String position, Instant createdAt, Instant startedAt, Instant finishedAt) {
+			String position, Instant createdAt, Instant startedAt, Instant finishedAt, String topic,
+			List<String> glossary) {
 
 		static LectureResponse of(Lecture lecture) {
 			return new LectureResponse(lecture.id().value(), lecture.title(), lecture.sourceUrl(),
 					lecture.status().name(), (lecture.feed() != null) ? lecture.feed().name() : null,
 					lecture.positionMs(), Timestamps.format(lecture.positionMs()), lecture.createdAt(),
-					lecture.startedAt(), lecture.finishedAt());
+					lecture.startedAt(), lecture.finishedAt(), lecture.topic(), lecture.glossary());
 		}
 
 	}
