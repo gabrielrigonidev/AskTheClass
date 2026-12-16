@@ -6,6 +6,8 @@ import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import com.asktheclass.IntegrationTest;
 import com.asktheclass.ScriptedChatModel;
@@ -47,6 +49,9 @@ class BlockSummaryTest {
 
 	@Autowired
 	BlockSummaryTrigger trigger;
+
+	@Autowired
+	SummaryStream stream;
 
 	@Autowired
 	ScriptedChatModel chatModel;
@@ -100,8 +105,27 @@ class BlockSummaryTest {
 	}
 
 	@Test
+	void streamsTheStoredSummariesThenEachNewOne() throws Exception {
+		LectureId id = lectures.create("Summary stream", null).id();
+		lectures.start(id, LectureFeed.EXTERNAL);
+		for (int minute = 1; minute <= MINUTES; minute++) {
+			ingestion.ingest(id, LectureFeed.EXTERNAL, new Segment((minute - 1) * MINUTE_MS, minute * MINUTE_MS,
+					"In minute %d, the %s lecture explains one more idea about vectors.".formatted(minute, topic)));
+		}
+		await().atMost(Duration.ofSeconds(30)).until(() -> summaries.list(id).size() == 2);
+
+		// A panel opens the stream: it gets the two stored summaries, then waits.
+		CompletableFuture<List<BlockSummary>> received = stream.stream(id).take(3).collectList().toFuture();
+		ingestion.finish(id, LectureFeed.EXTERNAL);
+
+		assertThat(received.get(30, TimeUnit.SECONDS)).extracting(BlockSummary::blockIndex)
+			.containsExactlyInAnyOrder(0, 1, 2);
+	}
+
+	@Test
 	void listsNothingForALectureThatDoesNotExist() {
 		assertThat(mvc.get().uri("/lectures/{id}/summaries", UUID.randomUUID())).hasStatus(HttpStatus.NOT_FOUND);
+		assertThat(mvc.get().uri("/lectures/{id}/summaries/stream", UUID.randomUUID())).hasStatus(HttpStatus.NOT_FOUND);
 	}
 
 }
