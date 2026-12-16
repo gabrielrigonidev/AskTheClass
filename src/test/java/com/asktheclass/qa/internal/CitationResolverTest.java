@@ -25,7 +25,7 @@ class CitationResolverTest {
 
 		assertThat(citations).extracting(Citation::id).containsExactly("C2", "C1");
 		assertThat(citations.get(0)).isEqualTo(new Citation("C2", Source.RECENT, null, 2_700_500, 2_720_000,
-				"00:45:00", "https://ocw.mit.edu/lec6#t=2700"));
+				"00:45:00", "https://ocw.mit.edu/lec6#t=2700", "b"));
 		assertThat(citations.get(1).chunkId()).isEqualTo(CHUNK);
 		assertThat(citations.get(1).timestamp()).isEqualTo("00:42:10");
 	}

@@ -77,6 +77,15 @@ public class SegmentIngestionService {
 	 * What was said in a time range: the segments that ended after {@code fromMs} and by
 	 * {@code toMs}, joined in order. Empty when no segment ended in the range.
 	 */
+	/**
+	 * The transcript so far, in order: up to {@code limit} segments that ended after
+	 * {@code afterMs}. A reader passes the end of the last segment it has to get the next ones.
+	 */
+	@Transactional(readOnly = true)
+	public List<Segment> segmentsAfter(LectureId lectureId, long afterMs, int limit) {
+		return segments.findEndingAfter(lectureId, afterMs, limit);
+	}
+
 	@Transactional(readOnly = true)
 	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs) {
 		return textBetween(lectureId, fromMs, toMs, Integer.MAX_VALUE);

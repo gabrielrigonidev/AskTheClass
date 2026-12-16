@@ -48,6 +48,9 @@ Content-Type: application/json
   "text": "Good morning. Today we talk about attention."
 }
 
+### What was said so far (pass the last endMs as afterMs to read only what came after)
+GET {{host}}/lectures/{{externalLectureId}}/transcript?afterMs=0
+
 ### Finish the lecture fed by external segments (closes its open chunk)
 POST {{host}}/lectures/{{externalLectureId}}/finish
 

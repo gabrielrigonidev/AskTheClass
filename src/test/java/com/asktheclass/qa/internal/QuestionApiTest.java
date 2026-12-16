@@ -103,6 +103,7 @@ class QuestionApiTest {
 		assertThat(citation.get("endMs").asLong()).isLessThanOrEqualTo(POSITION_MS);
 		long startSeconds = citation.get("startMs").asLong() / 1000;
 		assertThat(citation.get("link").asString()).isEqualTo(SOURCE_URL + "#t=" + startSeconds);
+		assertThat(citation.get("text").asString()).isNotBlank();
 		// The cited span is the one the prompt numbered C1.
 		assertThat(chatModel.lastPromptContaining("weigh the tokens"))
 			.contains("[C1] " + citation.get("timestamp").asString() + " to ");

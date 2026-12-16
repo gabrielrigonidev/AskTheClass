@@ -14,7 +14,9 @@ import com.asktheclass.retrieval.RetrievedChunk;
  * @param endMs end of the span in the lecture
  * @param timestamp {@code startMs} formatted as {@code hh:mm:ss}
  * @param link the lecture's source URL at that moment, or {@code null} without a source URL
+ * @param text what was said in the span, so the student can check the answer without leaving
+ * the lecture; {@code null} in answers stored before it was kept
  */
 record Citation(String id, RetrievedChunk.Source source, UUID chunkId, long startMs, long endMs, String timestamp,
-		String link) {
+		String link, String text) {
 }

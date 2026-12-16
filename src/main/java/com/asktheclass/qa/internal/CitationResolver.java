@@ -37,7 +37,7 @@ final class CitationResolver {
 			RetrievedChunk span = spans.get(id);
 			if (span != null) {
 				citations.add(new Citation(id, span.source(), span.chunkId(), span.startMs(), span.endMs(),
-						Timestamps.format(span.startMs()), link(sourceUrl, span.startMs())));
+						Timestamps.format(span.startMs()), link(sourceUrl, span.startMs()), span.text()));
 			}
 		}
 		return citations;

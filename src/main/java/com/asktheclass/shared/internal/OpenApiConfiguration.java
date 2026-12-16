@@ -60,6 +60,7 @@ class OpenApiConfiguration {
 					new Tag().name("Segments")
 						.description("Feed a lecture from outside the simulator, such as a transcription client"),
 					new Tag().name("Live audio").description("Transcribe the lecture's audio as it plays, in pieces"),
+					new Tag().name("Transcript").description("Read what was said so far"),
 					new Tag().name("Questions").description("Ask about what was said so far and stream the answer"),
 					new Tag().name("Summaries").description("A summary of every 10 minutes of lecture")));
 	}

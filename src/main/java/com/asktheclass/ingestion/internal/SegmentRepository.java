@@ -54,6 +54,22 @@ public class SegmentRepository {
 	}
 
 	/**
+	 * Up to {@code limit} segments of a lecture that ended after {@code afterMs}, in the order
+	 * they were stored.
+	 */
+	public List<Segment> findEndingAfter(LectureId lectureId, long afterMs, int limit) {
+		return jdbc.sql("""
+				SELECT start_ms, end_ms, text FROM transcript_segment
+				WHERE lecture_id = :lectureId AND end_ms > :afterMs ORDER BY id LIMIT :limit
+				""")
+			.param("lectureId", lectureId.value())
+			.param("afterMs", afterMs)
+			.param("limit", limit)
+			.query(SegmentRepository::map)
+			.list();
+	}
+
+	/**
 	 * The first {@code limit} segments of a lecture, in the order they were stored.
 	 */
 	public List<Segment> findFirstByLecture(LectureId lectureId, long limit) {
