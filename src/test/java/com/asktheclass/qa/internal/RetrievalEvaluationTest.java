@@ -297,7 +297,7 @@ class RetrievalEvaluationTest {
 			report.append(format("""
 					## Answers
 
-					Chunk size %d. The chat model sees the candidates and replies `NOT_COVERED` when they do not answer the question (ADR 0011).
+					Chunk size %d. The chat model sees the candidates and replies `NOT_COVERED` when they do not answer the question.
 
 					| Questions | Expected | Answered | Answered citing the annotated span | Not covered | Failed |
 					| --- | --- | --- | --- | --- | --- |

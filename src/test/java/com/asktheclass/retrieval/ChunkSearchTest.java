@@ -19,8 +19,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Milestone 3 acceptance: a search never returns a span the lecturer has not said yet, and
- * it finds what was said seconds ago, before it is a chunk.
+ * A search never returns a span the lecturer has not said yet, and it finds what was said
+ * seconds ago, before it is a chunk.
  */
 @IntegrationTest
 class ChunkSearchTest {

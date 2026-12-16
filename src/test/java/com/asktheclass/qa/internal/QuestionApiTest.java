@@ -32,9 +32,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Milestone 4 acceptance: a question gets a streamed answer grounded in what was said, with
- * citations; the chat model is called once per question, and not at all when nothing in the
- * lecture is close to the question.
+ * A question gets a streamed answer grounded in what was said, with citations; the chat model
+ * is called once per question, and not at all when nothing in the lecture is close to the
+ * question.
  */
 @IntegrationTest
 class QuestionApiTest {

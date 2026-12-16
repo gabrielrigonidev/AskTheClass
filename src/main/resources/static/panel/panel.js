@@ -1,4 +1,4 @@
-// AskTheClass floating panel: plain JavaScript over the public API, no build step (ADR 0008).
+// AskTheClass floating panel: plain JavaScript over the public API, no build step.
 // Every text from the server or the model is inserted with textContent, never as HTML.
 "use strict";
 

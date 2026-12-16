@@ -22,7 +22,7 @@ Questions asked before their answer never retrieved it: 26 of 26 had no overlapp
 
 ## Answers
 
-Chunk size 250. The chat model sees the candidates and replies `NOT_COVERED` when they do not answer the question (ADR 0011).
+Chunk size 250. The chat model sees the candidates and replies `NOT_COVERED` when they do not answer the question.
 
 | Questions | Expected | Answered | Answered citing the annotated span | Not covered | Failed |
 | --- | --- | --- | --- | --- | --- |

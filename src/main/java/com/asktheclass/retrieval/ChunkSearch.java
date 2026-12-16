@@ -46,9 +46,9 @@ public class ChunkSearch {
 
 	/**
 	 * Embeds the question and the recent speech in one call, compares the question with
-	 * every indexed chunk of the lecture that ended by {@code upToMs} (exact search, ADR
-	 * 0009), scores the recent speech as one more candidate, drops the candidates farther
-	 * than {@code asktheclass.retrieval.max-distance} and returns the nearest {@code k}.
+	 * every indexed chunk of the lecture that ended by {@code upToMs} (exact search), scores
+	 * the recent speech as one more candidate, drops the candidates farther than
+	 * {@code asktheclass.retrieval.max-distance} and returns the nearest {@code k}.
 	 */
 	public SearchResult search(SearchRequest request) {
 		RecentSpeech recent = request.recentSpeech();

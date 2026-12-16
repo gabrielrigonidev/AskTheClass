@@ -27,9 +27,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 /**
- * Milestone 5 acceptance: each 10-minute block gets one summary as soon as the lecture moves
- * past it, the last partial block gets one when the lecture finishes, and an event delivered
- * twice never summarizes a block twice.
+ * Each 10-minute block gets one summary as soon as the lecture moves past it, the last partial
+ * block gets one when the lecture finishes, and an event delivered twice never summarizes a
+ * block twice.
  */
 @IntegrationTest
 class BlockSummaryTest {

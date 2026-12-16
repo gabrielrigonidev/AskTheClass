@@ -13,6 +13,7 @@ Spring Boot backend that replays a recorded lecture as if it were live and answe
 7. Never store keys in the repository; the key comes from `OPENAI_API_KEY`.
 8. Do not change `notebooks/` or port code from it without an explicit request. Notebooks are exploration; what matters for the product becomes a parameter in `application.yml`, an ADR or a chart in the README.
 9. Everything in the repository is in English: code, comments, docs, ADRs, README and commit messages.
+10. Code, comments, configuration and tests never refer to the project's planning labels (ADR numbers, milestones, V2 or V3): they explain themselves. Those labels belong in `docs/` and the README.
 
 ## Commits
 

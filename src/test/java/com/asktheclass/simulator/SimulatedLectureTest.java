@@ -29,8 +29,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /**
- * Milestone 2 acceptance: a caption file replayed through the API becomes chunks with
- * correct timestamps.
+ * A caption file replayed through the API becomes chunks with correct timestamps.
  */
 @IntegrationTest
 class SimulatedLectureTest {

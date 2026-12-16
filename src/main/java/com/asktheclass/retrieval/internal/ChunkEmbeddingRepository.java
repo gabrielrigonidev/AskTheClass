@@ -54,7 +54,7 @@ public class ChunkEmbeddingRepository {
 
 	/**
 	 * The {@code k} chunks of a lecture nearest to {@code question} among those that ended
-	 * by {@code upToMs}. Exact: the distance of every such chunk is computed (ADR 0009).
+	 * by {@code upToMs}. Exact: the distance of every such chunk is computed.
 	 */
 	public List<RetrievedChunk> nearest(LectureId lectureId, long upToMs, float[] question, int k) {
 		return jdbc.sql("""

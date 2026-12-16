@@ -5,7 +5,7 @@ import org.springframework.web.servlet.config.annotation.ViewControllerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Serves the floating panel (static files in {@code static/panel/}, ADR 0008) at
+ * Serves the floating panel (static files in {@code static/panel/}) at
  * {@code /panel/}. The trailing slash matters: the page loads its files by relative path.
  */
 @Configuration(proxyBeanMethods = false)

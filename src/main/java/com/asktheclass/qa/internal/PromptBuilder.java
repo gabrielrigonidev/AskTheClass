@@ -9,11 +9,11 @@ import com.asktheclass.shared.Timestamps;
 
 /**
  * Builds the prompt of an answer: rules in the system message, the numbered spans and the
- * question in the user message (ADR 0006).
+ * question in the user message.
  * <p>
  * Spans are numbered {@code [C1]}, {@code [C2]}... in the order given, nearest first. When the
  * spans do not answer the question, the model replies with {@link #NOT_COVERED} and the
- * application shows its own message instead (ADR 0011).
+ * application shows its own message instead.
  */
 final class PromptBuilder {
 
