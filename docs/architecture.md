@@ -74,7 +74,7 @@ AskTheClass/
     │   ├── retrieval/          # embeddings + vector search
     │   ├── summary/            # per-block summaries
     │   ├── qa/                 # questions, prompt, streaming
-    │   └── shared/             # common types (LectureId, Millis), AI config, properties
+    │   └── shared/             # common types (LectureId), properties, token counter
     ├── main/resources/
     │   ├── application.yml
     │   ├── application-local.yml
@@ -143,10 +143,10 @@ Receives segments, stores the raw text and closes chunks.
 - `SegmentIngestionService`: public API.
   - `ingest(lectureId, feed, segment)`: calls `LectureService.advanceTo(lectureId, feed, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock or from another feed), persists the segment and hands it to the chunker.
   - `finish(lectureId, feed)`: locks the lecture, closes the open chunk and finishes the lecture in one transaction, so segments still arriving wait and are then rejected.
-  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range (used by qa for recent speech; added in milestone 4).
+  - `textBetween(lectureId, fromMs, toMs)`: raw segment text in a time range, as a `TranscriptExcerpt` with its start and end (the source of recent speech; added in milestone 3).
   - `chunksBetween(lectureId, fromMs, toMs)`: closed chunks in a time range (used by summary; added in milestone 5).
 - `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the earliest start of its segments (cues can overlap) to the end of the segment where it ends, and a chunk starts at the earliest start of its sentences. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`, with special tokens such as `<|endoftext|>` counted as ordinary text); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size.
-- The open buffer lives in memory as a cache of what is stored. Under the lecture lock, every call checks that the buffer has taken exactly the stored segments; after a rolled-back transaction or a restart it is rebuilt from `transcript_segment`, and the chunks it closes on the way, already stored, are dropped. Changing the chunking settings while a lecture is live is not supported: the rebuild logs a warning when its chunk count differs from the stored one.
+- The open buffer lives in memory as a cache of what is stored. Rebuilding it from the stored segments on every call would be simpler but quadratic over a lecture (ADR 0010). Under the lecture lock, every call checks that the buffer has taken exactly the stored segments; after a rolled-back transaction or a restart it is rebuilt from `transcript_segment`, and the chunks it closes on the way, already stored, are dropped. Changing the chunking settings while a lecture is live is not supported: the rebuild logs a warning when its chunk count differs from the stored one.
 - `SentenceSplitter`: splits text into sentences (the JDK's `BreakIterator`, no extra dependency).
 - Event: `ChunkCreated(chunkId, lectureId, seq, startMs, endMs, text)`. The chunk row is persisted in the same transaction that publishes the event.
 
@@ -157,7 +157,7 @@ Embeddings and vector search. The core of the RAG and the main place where NLP i
 - `ChunkIndexer`: listens to `ChunkCreated`; if the chunk is not indexed yet, generates the embedding with Spring AI's `EmbeddingModel` and inserts it with `ON CONFLICT DO NOTHING`.
 - `ChunkSearch`: public API.
   - `indexedUpToMs(lectureId)`: end of the latest indexed chunk.
-  - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional recent-speech text. Embeds the question and the recent speech in one batched call, queries stored chunks with `ORDER BY embedding <=> :q` and `end_ms <= :upToMs`, scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the best `k` plus the question embedding.
+  - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional `RecentSpeech` (start, end, text), which must have ended by `upToMs`. Embeds the question and the recent speech in one batched call, computes the distance to every indexed chunk of the lecture with `end_ms <= :upToMs` (`embedding <=> :q`, exact search, ADR 0009), scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the nearest `k` plus the question embedding (`SearchResult`).
 - `RetrievedChunk`: record with id (empty for the virtual candidate), text, timestamps, distance and source (`STORED` or `RECENT`).
 
 ### summary
@@ -215,11 +215,10 @@ There are no foreign keys between tables of different modules: ownership is enfo
 Indexes:
 
 - `chunk(lecture_id, seq)` unique, and `transcript_segment(lecture_id, end_ms)`.
-- `chunk_embedding(lecture_id, end_ms)`: the RAG filter by lecture and position.
-- HNSW on `chunk_embedding.embedding` with `vector_cosine_ops`: similarity search.
+- `chunk_embedding(lecture_id, end_ms)`: the RAG filter by lecture and position. Search computes the distance to each selected chunk; there is no HNSW index (ADR 0009).
 - `block_summary(lecture_id, block_index)` unique: no duplicate summary if the event arrives twice.
 
-Watch out for HNSW: with a very selective filter (one lecture among many), the index can return fewer than k rows. With few lectures in the MVP this does not show up; it is listed under open points.
+Why no HNSW: an approximate index over all lectures applies the lecture and position filter after the scan, so it can return fewer than k rows once several lectures are stored. One lecture has only tens to hundreds of chunks, so exact search per lecture is fast, exact and deterministic (ADR 0009).
 
 `question.embedding` and the token counters are stored from the MVP on. In V2, question clustering and the cost report use this data without a new migration.
 
@@ -292,6 +291,8 @@ The same flows in text:
 | `BlockSummarized` | summary | summary's `SummaryStream`, for the floating panel (milestone 6); basis for notifying students in V2 |
 | `LectureFinished` | lecture | summary (summarizes the partial last block) |
 
+The JDBC event publication registry keeps only publications still waiting for a listener: completed ones are deleted (`spring.modulith.events.completion-mode: delete`, ADR 0003), because `ChunkCreated` carries the chunk text.
+
 ## Configuration and profiles
 
 Three profiles cover the project's uses. The OpenAI key comes only from the `OPENAI_API_KEY` environment variable, never from the repository.
@@ -299,10 +300,12 @@ Three profiles cover the project's uses. The OpenAI key comes only from the `OPE
 | Profile | Chat | Embeddings | Database | Use |
 | --- | --- | --- | --- | --- |
 | default | OpenAI, low-cost model (e.g. `gpt-6-luna`) | `text-embedding-3-small` | `asktheclass` | Development and demo |
-| `local` | Ollama, small open model | Ollama, open embedding model | `asktheclass_local` | Run with no key and no cost |
-| `test` | Deterministic stub | Deterministic stub | Testcontainers | Automated tests, no network |
+| `local` | Ollama, small open model (milestone 4) | Ollama, `nomic-embed-text` (768 dimensions) | `asktheclass_local` | Run with no key and no cost |
+| `test` | Deterministic stub | Deterministic stub: words hashed into a vector, so texts that share words are close | Testcontainers | Automated tests, no network |
 
 The `local` profile uses its own database because the vector size changes with the Ollama model and cannot share a schema created with 1536 dimensions. The Docker Compose init script creates both databases.
+
+The OpenAI and Ollama starters are both on the classpath, so each model type names its provider in `spring.ai.model.*`: `openai` by default, `ollama` in `local` and `none` in `test`, where stub beans replace the models. Model types the application does not use (image, audio, moderation) are switched off. Without `OPENAI_API_KEY` the default profile fails at startup.
 
 Own properties, in an `@ConfigurationProperties("asktheclass")` validated at startup:
 
@@ -360,8 +363,8 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
    - Done when: `./mvnw verify` passes in CI with Testcontainers.
 2. **Simulated lecture, no AI**: `lecture`, `simulator` and `ingestion`: `.vtt` parser, replay with speed and `ReplayPacer`, lecture clock persisted in `lecture.position_ms`, chunker with token counting, Modulith event registry (`V2`).
    - Done when: a real `.vtt` becomes chunks in the database with correct timestamps, in an integration test. Covered by `SimulatedLectureTest`, which replays both the synthetic sample and the MIT lecture of the dataset.
-3. **Vector search**: `retrieval`: Spring AI dependencies, `chunk_embedding`, HNSW index, `ChunkSearch` with the position filter and the recent-speech candidate.
-   - Done when: a test proves a future span is never returned, and that recent speech is.
+3. **Vector search**: `retrieval`: Spring AI dependencies, `chunk_embedding`, asynchronous `ChunkIndexer`, `ChunkSearch` with exact search per lecture (ADR 0009), the position filter and the recent-speech candidate.
+   - Done when: a test proves a future span is never returned, and that recent speech is. Covered by `ChunkSearchTest`; removing the position filter makes it fail.
 4. **Questions with RAG**: `qa`: prompt with numbered candidates, SSE streaming, timestamp citations, "not covered yet" short-circuit, reconnect without a second model call.
    - Done when: a question sent from an `.http` file gets a streamed answer with clickable citations.
 5. **Block summaries**: `summary`: trigger on 10-minute boundaries and a final summary on `LectureFinished`.
@@ -383,11 +386,13 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 | [0006](adr/0006-grounded-cited-answers.md) | Answers only from retrieved spans, citations mandatory | Less hallucination; the student can verify the answer |
 | [0007](adr/0007-notebooks-exploration-only.md) | Python Jupyter notebooks only for exploration and analysis, in `notebooks/` | Uses Python's NLP tooling to measure and decide without putting Python in the runtime (keeps ADR 0001) |
 | [0008](adr/0008-floating-panel.md) | A floating panel (static page, Document Picture-in-Picture) is the MVP's only frontend | Shows the product beside the video without a frontend build or framework |
+| [0009](adr/0009-exact-search-per-lecture.md) | Exact vector search per lecture, no HNSW index | The lecture and position filter makes an approximate index unreliable, and one lecture is small enough to search exactly |
+| [0010](adr/0010-chunk-buffer-cache.md) | The chunker keeps the open chunk in memory as a cache of the stored segments, rebuilt when it falls out of step | Rebuilding on every segment costs about 600 times more for a real lecture; the stored segments stay the source of truth |
 
 **Open points**
 
 - [x] Dataset lecture: MIT OCW 15.773 Hands-On Deep Learning (Spring 2024), lecture 6, "Deep Learning for Natural Language – Embeddings", human-made captions under CC BY-NC-SA 4.0 (attribution in `datasets/README.md`). YouTube auto-captions were avoided: they repeat each line across consecutive cues and would need de-duplication in `VttParser`.
-- [ ] Vector search with a selective filter: if HNSW returns fewer than k spans once many lectures are stored, evaluate exact search per lecture or pgvector's iterative index scans.
+- [x] Vector search with a selective filter: exact search per lecture, no HNSW index (ADR 0009). A search across many lectures would bring back HNSW with pgvector's iterative index scans.
 - [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? Measure with the evaluation set.
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
@@ -406,7 +411,7 @@ Official documentation of the project's libraries and the base reading for the L
 | Spring Boot | [Documentation](https://docs.spring.io/spring-boot/) · [Spring Initializr](https://start.spring.io) | Project base, Web MVC, SSE, Actuator |
 | Spring AI | [Reference guide](https://docs.spring.io/spring-ai/reference/) | `ChatClient`, `EmbeddingModel`, prompt templates, OpenAI and Ollama starters |
 | Spring Modulith | [Reference guide](https://docs.spring.io/spring-modulith/reference/) | Module boundaries, events, `Scenario` in tests |
-| pgvector | [Repository and documentation](https://github.com/pgvector/pgvector) | `vector` type, `<=>` operator, HNSW index |
+| pgvector | [Repository and documentation](https://github.com/pgvector/pgvector) | `vector` type and `<=>` cosine distance |
 | PostgreSQL full-text search | [Documentation](https://www.postgresql.org/docs/current/textsearch.html) | Hybrid search (open point) |
 | Flyway | [Repository](https://github.com/flyway/flyway) | Schema migrations |
 | JTokkit | [Repository](https://github.com/knuddelsgmbh/jtokkit) | Token counting in the chunker and cost metrics |
@@ -428,7 +433,7 @@ Pages specific to RAG, embeddings and vector search in Spring and PostgreSQL, in
 | Spring Modulith | [Events between modules](https://docs.spring.io/spring-modulith/reference/events.html) | 2. Simulated lecture |
 | Spring AI | [Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html) | 3. Vector search |
 | Spring AI | [PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html) | 3. Vector search (comparison with the own tables of ADR 0004) |
-| PostgreSQL / pgvector | [HNSW](https://github.com/pgvector/pgvector#hnsw) · [Filtering](https://github.com/pgvector/pgvector#filtering) · [Iterative Index Scans](https://github.com/pgvector/pgvector#iterative-index-scans) | 3. Vector search, filter by lecture and position |
+| PostgreSQL / pgvector | [HNSW](https://github.com/pgvector/pgvector#hnsw) · [Filtering](https://github.com/pgvector/pgvector#filtering) · [Iterative Index Scans](https://github.com/pgvector/pgvector#iterative-index-scans) | 3. Vector search: why the MVP searches exactly (ADR 0009) |
 | PostgreSQL / pgvector | [Hybrid Search](https://github.com/pgvector/pgvector#hybrid-search) | Open point: hybrid search |
 | Spring AI | [Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) | 4. Questions with RAG |
 | Spring AI | [ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html) (includes `stream()`) | 4. Questions with RAG |
@@ -441,7 +446,7 @@ Pages specific to RAG, embeddings and vector search in Spring and PostgreSQL, in
 | Transformers and attention | [Vaswani et al., 2017: Attention Is All You Need](https://arxiv.org/abs/1706.03762) | Architecture of the chat and embedding models used |
 | Sentence embeddings | [Reimers and Gurevych, 2019: Sentence-BERT](https://arxiv.org/abs/1908.10084) | Why similar spans end up close in vector space |
 | RAG (Retrieval-Augmented Generation) | [Lewis et al., 2020](https://arxiv.org/abs/2005.11401) | Question flow: retrieve spans, then generate |
-| Approximate search with HNSW | [Malkov and Yashunin, 2016](https://arxiv.org/abs/1603.09320) | pgvector's vector index and its limit with filters |
+| Approximate search with HNSW | [Malkov and Yashunin, 2016](https://arxiv.org/abs/1603.09320) | Why an approximate index fits poorly with a per-lecture filter (ADR 0009) |
 | Position of spans in the prompt | [Liu et al., 2023: Lost in the Middle](https://arxiv.org/abs/2307.03172) | Order of candidates in `PromptBuilder` and choice of `top-k` |
 | RAG evaluation | [Es et al., 2023: RAGAS](https://arxiv.org/abs/2309.15217) | Ideas to measure answer faithfulness beyond hit@k and MRR |
 | Prompt engineering | [Anthropic guide](https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview) | System prompt of the QA and block summary |

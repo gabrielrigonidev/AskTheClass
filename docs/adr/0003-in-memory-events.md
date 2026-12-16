@@ -16,3 +16,4 @@ Use Spring application events with Spring Modulith's `@ApplicationModuleListener
 - No broker to run; events are tested in process with Modulith's `Scenario`.
 - Listeners must be idempotent, because an incomplete publication can be redelivered.
 - Spring Modulith can externalize the same events to Kafka later without changing the publishers.
+- Update: completed publications are deleted (`spring.modulith.events.completion-mode: delete`). `ChunkCreated` carries the chunk text, so the default, which only marks publications complete, would grow the table by every chunk of every lecture. Incomplete publications stay for redelivery.

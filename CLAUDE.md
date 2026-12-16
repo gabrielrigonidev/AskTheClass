@@ -18,7 +18,7 @@ Spring Boot backend that replays a recorded lecture as if it were live and answe
 
 The user makes every commit. Claude does not run `git commit` or `git push`; it proposes the commits instead.
 
-- One commit per feature or per fix, small and separate, to keep the history clean.
+- A few commits per piece of work, each one coherent (for example code and tests, docs, README), to keep the history clean. Never split one file across commits.
 - Messages in English with a Conventional Commits type: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`. Optional scope with the module name, e.g. `feat(ingestion): ...`.
 - At the end of a piece of work, list the commits in order: the paths to stage and the message for each.
 
@@ -27,6 +27,7 @@ The user makes every commit. Claude does not run `git commit` or `git push`; it 
 - `docker compose up -d`: starts Postgres with pgvector (`--profile ollama` also starts Ollama).
 - `./mvnw verify`: build and all tests except the evaluation (Surefire excludes the `eval` tag).
 - `./mvnw test -Dgroups=eval`: runs the evaluation with the real key.
+- `./mvnw spring-boot:run`: runs with OpenAI; needs `OPENAI_API_KEY` in the environment.
 - `./mvnw spring-boot:run -Dspring-boot.run.profiles=local`: runs with no key, using Ollama.
 
 On Windows, use `./mvnw` from Git Bash or `.\mvnw.cmd` from PowerShell. Integration tests need Docker running (Testcontainers).

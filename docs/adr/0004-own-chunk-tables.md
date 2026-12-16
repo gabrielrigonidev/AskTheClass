@@ -19,3 +19,4 @@ Spring AI ships a `PgVectorStore` with its own table and a generic metadata filt
 - Chunk text is stored twice; for lecture transcripts the cost is negligible.
 - Changing the embedding model means a new migration for the vector size and a reindex of `chunk_embedding` only.
 - Features of `PgVectorStore` that are not used (generic metadata filters, automatic schema creation) are given up.
+- Update: search is exact per lecture, with no HNSW index (ADR 0009); the plain SQL filter above is what made that choice possible.
