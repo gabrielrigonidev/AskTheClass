@@ -1,0 +1,35 @@
+### Requests for the qa module: ask a question and stream its answer.
+### Run with the IntelliJ HTTP client or the VS Code REST Client extension.
+### First replay a lecture with lectures.http (the MIT lecture works best), then set its id here.
+
+@host = http://localhost:8080
+@lectureId = paste-the-lecture-id-here
+
+### Ask a question at the lecture's current position
+# @name ask
+POST {{host}}/lectures/{{lectureId}}/questions
+Content-Type: application/json
+X-Student-Id: student-1
+
+{
+  "text": "Why does every pair of words get the same distance with one-hot vectors?"
+}
+
+### Stream the answer: token events, then citations (with links to the minute) and done
+@questionId = {{ask.response.body.questionId}}
+GET {{host}}/questions/{{questionId}}/stream
+Accept: text/event-stream
+
+### A question far from the lecture: "not covered yet", with no chat model call
+# @name offTopic
+POST {{host}}/lectures/{{lectureId}}/questions
+Content-Type: application/json
+X-Student-Id: student-1
+
+{
+  "text": "What is the capital of Australia?"
+}
+
+###
+GET {{host}}/questions/{{offTopic.response.body.questionId}}/stream
+Accept: text/event-stream

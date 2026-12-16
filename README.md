@@ -4,7 +4,7 @@
 
 Replays a recorded lecture as if it were live and answers student questions using only what the lecturer has already said, citing the minute it was said.
 
-> Status: milestone 3 of 6 (vector search over what has been said; answers arrive in milestone 4). See the [roadmap](docs/architecture.md#implementation-roadmap).
+> Status: milestone 4 of 6 (questions answered with RAG over what has been said, streamed with citations; summaries arrive in milestone 5). See the [roadmap](docs/architecture.md#implementation-roadmap).
 
 ## Stack
 
@@ -19,21 +19,41 @@ docker compose up -d   # Postgres with pgvector
 ./mvnw verify          # build and tests (Testcontainers starts its own database)
 ```
 
-Run the application with OpenAI (embeddings with `text-embedding-3-small`; set a monthly spending limit in the OpenAI dashboard first):
+Run the application with OpenAI (answers with `gpt-6-luna`, embeddings with `text-embedding-3-small`; set a monthly spending limit in the OpenAI dashboard first):
 
 ```bash
 export OPENAI_API_KEY=...   # PowerShell: $env:OPENAI_API_KEY = "..."
 ./mvnw spring-boot:run
 ```
 
-Or with no key and no cost, using Ollama (`nomic-embed-text` is downloaded on the first run):
+Or with no key and no cost, using Ollama (`llama3.2:3b` and `nomic-embed-text` are downloaded on the first run):
 
 ```bash
 docker compose --profile ollama up -d
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Then open [`http/lectures.http`](http/lectures.http) in IntelliJ or in VS Code with the REST Client extension: create a lecture, replay the sample captions at 10x and watch the lecture clock move with `GET /lectures/{id}`. Every chunk is embedded in the background as it closes.
+Then open [`http/lectures.http`](http/lectures.http) in IntelliJ or in VS Code with the REST Client extension: create a lecture, replay the MIT lecture at 60x and watch the lecture clock move with `GET /lectures/{id}`. Every chunk is embedded in the background as it closes.
+
+While it plays, ask questions with [`http/questions.http`](http/questions.http). The answer streams over SSE, uses only what the lecturer has said up to the moment of the question and cites the minute, with a link to it. From a real run with the MIT lecture, asking "Why does every pair of words get the same distance with one-hot vectors?" (events shortened):
+
+```text
+event:token
+data:{"text":"Each word's one-hot vector has a 1 in a different position"}
+...
+event:token
+data:{"text":" regardless of the words' meanings. [C2]"}
+
+event:citations
+data:{"citations":[{"id":"C2","source":"STORED","startMs":355670,"endMs":421660,"timestamp":"00:05:55","link":"https://ocw.mit.edu/courses/.../#t=355", ...}]}
+
+event:done
+data:{"status":"ANSWERED","promptTokens":1415,"completionTokens":131}
+```
+
+The first token arrived 0.9 to 2.2 seconds after the stream was opened.
+
+A question about something the lecturer has not said yet gets "The lecture has not covered this yet." instead of an answer from the model's general knowledge.
 
 ## Documentation
 
