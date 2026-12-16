@@ -156,8 +156,8 @@ Embeddings and vector search. The core of the RAG and the main place where NLP i
 
 - `ChunkIndexer`: listens to `ChunkCreated`; if the chunk is not indexed yet, generates the embedding with Spring AI's `EmbeddingModel` and inserts it with `ON CONFLICT DO NOTHING`.
 - `ChunkSearch`: public API.
-  - `indexedUpToMs(lectureId)`: end of the latest indexed chunk.
-  - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional `RecentSpeech` (start, end, text), which must have ended by `upToMs`. Embeds the question and the recent speech in one batched call, computes the distance to every indexed chunk of the lecture with `end_ms <= :upToMs` (`embedding <=> :q`, exact search, ADR 0009), scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the nearest `k` plus the question embedding (`SearchResult`).
+  - `indexedUpToMs(lectureId, upToMs)`: end of the latest indexed chunk that ended by `upToMs`.
+  - `search(SearchRequest)`: takes `lectureId`, question text, `upToMs`, `k` and an optional `RecentSpeech` (start, end, text), which must have ended by `upToMs`. Embeds the question and the recent speech in one batched call, computes the distance to every indexed chunk of the lecture with `end_ms <= :upToMs` (`embedding <=> :q`, exact search, ADR 0009), scores the recent speech as one extra virtual candidate, drops every candidate above `max-distance` and returns the nearest `k` plus the question embedding (`SearchResult`). It opens no transaction, so no connection is held while the embedding model is called.
 - `RetrievedChunk`: record with id (empty for the virtual candidate), text, timestamps, distance and source (`STORED` or `RECENT`).
 
 ### summary
@@ -176,14 +176,18 @@ Student questions and streamed answers.
 
 - `QuestionController`: `POST` registers the question; `GET` opens the SSE stream of the answer.
 - `QuestionService`:
-  1. On `POST`, reads `LectureService.currentPositionMs` once and stores it as `asked_at_ms`; that is the position the answer uses, however late the stream is opened.
-  2. Starts answer generation on a virtual thread and returns the `questionId`.
-  3. Recent speech: text between `ChunkSearch.indexedUpToMs` and `asked_at_ms`, read with `SegmentIngestionService.textBetween` and capped at `retrieval.recent-max-tokens`, keeping the newest part. It covers the open chunk and chunks not yet embedded, so a question about what was just said still finds it.
-  4. Calls `ChunkSearch.search`. With no candidate under `max-distance`, the answer is the fixed "not covered yet" message and **the chat model is not called**.
-  5. Otherwise builds the prompt, streams the model output and, at the end, stores the answer, citations and token counts in `question`.
-- `PromptBuilder`: numbers the candidates as `[C1]`, `[C2]` and tells the model to cite only those ids and to say when the lecture has not covered the subject yet.
-- `CitationResolver`: turns `[C2]` in the answer into a timestamp (`00:42:10`) and a link to the span; drops ids that were not in the prompt.
-- `AnswerStreamer`: turns the `Flux<String>` from `ChatClient.stream()` into SSE events (`token`, `citations`, `done`). A replaying sink keeps the in-progress answer in memory, so a client that reconnects mid-answer gets it from the start without a second model call. Once the answer is stored, the stream is served from the database.
+  1. On `POST`, reads `LectureService.currentPositionMs` once and stores it as `asked_at_ms` with status `PENDING`; that is the position the answer uses, however late the stream is opened.
+  2. Opens the answer stream, starts `AnswerGenerator` on a virtual thread and returns the `questionId` (`202 Accepted`).
+  3. Serves `GET` from the in-memory stream while the answer is generated and from the database once it is stored. A `PENDING` question with no stream (generation lost to a restart) is marked `FAILED`.
+- `AnswerGenerator`, on its own thread:
+  1. Recent speech: text between `ChunkSearch.indexedUpToMs` and `asked_at_ms`, read with `SegmentIngestionService.textBetween`, which drops the oldest segments beyond `retrieval.recent-max-tokens`. It covers the open chunk and chunks not yet embedded, so a question about what was just said still finds it.
+  2. Calls `ChunkSearch.search`. With no candidate under `max-distance`, the answer is the fixed "not covered yet" message and **the chat model is not called**.
+  3. Otherwise builds the prompt and streams the model output through `ChatClient.stream()`. If the model replies `NOT_COVERED`, the marker is never streamed and the fixed message is shown instead (ADR 0011).
+  4. Stores the answer, citations, question embedding, model and token counts in `question`, then sends `citations` and `done` and closes the stream.
+  - No transaction is open while a model is called: every read and write is a single short statement.
+- `PromptBuilder`: numbers the candidates as `[C1]`, `[C2]` with their time ranges (recent speech marked "just said") and tells the model to answer only from them, cite them by id, answer in the language of the question and reply `NOT_COVERED` when they do not answer it.
+- `CitationResolver`: turns `[C2]` or `[C1, C3]` in the answer into a timestamp (`00:42:10`) and a link to the moment in the lecture's `sourceUrl` (`#t=` or YouTube's `t=`); drops ids that were not in the prompt.
+- `AnswerStreams`: one replaying sink per answer in progress, so a client that opens the stream late or reconnects mid-answer gets it from the start without a second model call. It is removed only after the answer is stored.
 
 ### shared
 
@@ -205,7 +209,7 @@ One migration per table, each table owned by exactly one module. Migrations are 
 | `V4__chunk.sql` | `chunk` | ingestion | `id`, `lecture_id`, `seq`, `start_ms`, `end_ms`, `text`, `token_count` | 2 |
 | `V5__lecture_feed.sql` | `lecture` | lecture | adds `feed` (`REPLAY` or `EXTERNAL`), set when the lecture starts | 2 |
 | `V6__chunk_embedding.sql` | `chunk_embedding` | retrieval | `chunk_id`, `lecture_id`, `start_ms`, `end_ms`, `text`, `embedding vector`, `model`; also `CREATE EXTENSION vector` | 3 |
-| `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `prompt_tokens`, `completion_tokens` | 4 |
+| `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `model`, `prompt_tokens`, `completion_tokens`, `created_at`, `answered_at` | 4 |
 | `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model` | 5 |
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id.
@@ -235,14 +239,14 @@ Nine endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Sp
 | POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries as they are written (`summary` events); used by the floating panel (milestone 6) |
-| POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header), fixes `asked_at_ms`, starts the answer and returns `questionId` |
+| POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header, body `{"text"}`), fixes `asked_at_ms`, starts the answer and answers `202` with `questionId`, `askedAtMs` and the stream URL |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
 
 The answer stream emits three event types:
 
-- `token`: a piece of the answer text, as the model generates it.
-- `citations`: at the end, the cited spans with `startMs`, `endMs` and the formatted timestamp.
-- `done`: closes the stream with the token totals of the call.
+- `token`: `{"text"}`, a piece of the answer text, as the model generates it. Data is JSON, so spaces at the start of a piece survive.
+- `citations`: at the end, the cited spans with `id`, `source` (`STORED` or `RECENT`), `chunkId`, `startMs`, `endMs`, the formatted `timestamp` and a `link` to that moment.
+- `done`: closes the stream with the `status` (`ANSWERED`, `NOT_COVERED` or `FAILED`) and the token counts of the call, empty when the model was not called.
 
 Separating the question `POST` from the stream `GET` lets a client reconnect without resending the question, and lets each part be tested on its own. The answer is generated once per question, whether zero, one or many clients open the stream.
 
@@ -273,7 +277,7 @@ flowchart LR
         Q -->|recent speech| S
         Q -->|search up to asked_at_ms| K[ChunkSearch]
         K --> E
-        Q --> PB[PromptBuilder] --> M[ChatClient.stream] --> A[AnswerStreamer] -->|token, citations, done| G[GET /stream]
+        Q --> PB[PromptBuilder] --> M[ChatClient.stream] --> A[AnswerStreams] -->|token, citations, done| G[GET /stream]
     end
 ```
 
@@ -282,7 +286,7 @@ In ingestion, the `ChunkCreated` consumers run asynchronously (`@ApplicationModu
 The same flows in text:
 
 1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file, or when a delivery fails: `SegmentIngestionService.finish` (closes the open chunk) → `LectureService.finish` → `LectureFinished`, in one transaction.
-2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` → `AnswerStreamer` emits `token`, `citations` and `done` over SSE → question and answer stored in `question`.
+2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` (the model may reply `NOT_COVERED`) → `token` events over SSE → answer, citations and token counts stored in `question` → `citations` and `done` events.
 
 | Event | Published by | Consumed by |
 | --- | --- | --- |
@@ -299,8 +303,8 @@ Three profiles cover the project's uses. The OpenAI key comes only from the `OPE
 
 | Profile | Chat | Embeddings | Database | Use |
 | --- | --- | --- | --- | --- |
-| default | OpenAI, low-cost model (e.g. `gpt-6-luna`) | `text-embedding-3-small` | `asktheclass` | Development and demo |
-| `local` | Ollama, small open model (milestone 4) | Ollama, `nomic-embed-text` (768 dimensions) | `asktheclass_local` | Run with no key and no cost |
+| default | OpenAI `gpt-6-luna`, at most 1000 completion tokens per answer (reasoning included) | `text-embedding-3-small` | `asktheclass` | Development and demo |
+| `local` | Ollama `llama3.2:3b` | Ollama, `nomic-embed-text` (768 dimensions) | `asktheclass_local` | Run with no key and no cost |
 | `test` | Deterministic stub | Deterministic stub: words hashed into a vector, so texts that share words are close | Testcontainers | Automated tests, no network |
 
 The `local` profile uses its own database because the vector size changes with the Ollama model and cannot share a schema created with 1536 dimensions. The Docker Compose init script creates both databases.
@@ -318,7 +322,7 @@ asktheclass:
     overlap-sentences: 1
   retrieval:
     top-k: 5
-    max-distance: 0.6            # candidates above this distance are dropped; calibrate in notebook 03
+    max-distance: 0.75           # pre-filter: no candidate within it means "not covered yet" with no chat call (ADR 0011)
     recent-max-tokens: 600       # cap for the recent-speech candidate
   summary:
     block-minutes: 10
@@ -334,7 +338,7 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 
 | Level | What it covers | Tools | Runs in CI |
 | --- | --- | --- | --- |
-| Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver` | JUnit, AssertJ | Yes |
+| Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver`, `NotCoveredFilter` | JUnit, AssertJ | Yes |
 | Modularity | No module touches another's `internal`; generates the module documentation | Spring Modulith `ApplicationModules.verify()` | Yes |
 | Integration | Ingestion → chunk → embedding → search, with real Postgres and stub models | Testcontainers (`pgvector/pgvector`), Modulith `Scenario` for events | Yes |
 | Evaluation | Retrieval and answer quality on a real lecture | `RetrievalEvaluationTest` tagged `eval`, real key | No, manual |
@@ -344,7 +348,7 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 - The RAG never uses a span the lecturer has not said yet (filter `end_ms <= asked_at_ms`, cues delivered at their end time).
 - A question about something said seconds ago is answered from recent speech, before its chunk is closed or embedded.
 - An answer only cites ids that were in the prompt; an id invented by the model is dropped by `CitationResolver`.
-- A question about a topic not covered yet returns the "not covered yet" message without calling the chat model.
+- A question far from anything said returns the "not covered yet" message without calling the chat model; when the model says the spans do not answer, its marker is never streamed.
 - Reconnecting to the stream mid-answer or after it ends does not call the model again.
 - A `ChunkCreated` event delivered twice creates no duplicate embedding or summary.
 
@@ -388,6 +392,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 | [0008](adr/0008-floating-panel.md) | A floating panel (static page, Document Picture-in-Picture) is the MVP's only frontend | Shows the product beside the video without a frontend build or framework |
 | [0009](adr/0009-exact-search-per-lecture.md) | Exact vector search per lecture, no HNSW index | The lecture and position filter makes an approximate index unreliable, and one lecture is small enough to search exactly |
 | [0010](adr/0010-chunk-buffer-cache.md) | The chunker keeps the open chunk in memory as a cache of the stored segments, rebuilt when it falls out of step | Rebuilding on every segment costs about 600 times more for a real lecture; the stored segments stay the source of truth |
+| [0011](adr/0011-model-decides-not-covered.md) | The chat model decides "not covered yet"; `max-distance` only pre-filters | Distances of "covered" and "said in two minutes" overlap, so no threshold separates them |
 
 **Open points**
 
@@ -397,7 +402,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
 - [ ] Floating panel and the video player: pace the replay by the player's time (pause, seek) instead of the wall clock, with the page embedding the player and reporting its position. Without it, the replay and the video start together and drift apart when the video is paused. Decide in milestone 6.
-- [ ] Global questions ("what have we covered so far?") do poorly with top-k chunks: consider sending the closed block summaries as extra context.
+- [ ] Global and time-based questions ("what have we covered so far?", "what did the professor say at the end?") do poorly with top-k chunks: in the milestone 4 smoke test, the second one cited 01:04:56 for a lecture that ended at 01:17:35. Consider sending the closed block summaries, or the last spans, as extra context.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
 ## References

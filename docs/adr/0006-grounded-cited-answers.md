@@ -1,6 +1,6 @@
 # 0006. Answers only from retrieved spans, with mandatory citations
 
-- Status: Accepted
+- Status: Accepted, amended by ADR 0011
 - Date: 2026-12-15
 
 ## Context
@@ -11,7 +11,7 @@ A student asking a question mid-lecture needs an answer consistent with what the
 
 - The prompt contains only the retrieved candidates, numbered `[C1]`, `[C2]`, and instructs the model to answer from them, cite them by id and say when the lecture has not covered the subject yet.
 - `CitationResolver` maps each cited id to its time range and drops ids that were not in the prompt.
-- When no candidate is within `max-distance`, the answer is a fixed "not covered yet" message and the chat model is not called.
+- When no candidate is within `max-distance`, the answer is a fixed "not covered yet" message and the chat model is not called. When there are candidates, the model decides whether they answer the question (ADR 0011).
 
 ## Consequences
 
