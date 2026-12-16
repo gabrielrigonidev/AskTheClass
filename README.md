@@ -71,7 +71,7 @@ Every decision has a short record in [`docs/adr/`](docs/adr/); the full design i
 
 ## Stack
 
-Java 25, Spring Boot 4.2, Spring AI 2.1 (OpenAI or Ollama), Spring Modulith 2.2, PostgreSQL 18 with pgvector, Flyway, JTokkit, Testcontainers. The panel is plain HTML, CSS and JavaScript, with no build step.
+Java 25, Spring Boot 4.2, Spring AI 2.1 (OpenAI or Ollama), Spring Modulith 2.2, PostgreSQL 18 with pgvector, Flyway, JTokkit, springdoc-openapi, Testcontainers. The panel is plain HTML, CSS and JavaScript, with no build step.
 
 ## Running locally
 
@@ -102,7 +102,7 @@ Then open <http://localhost:8080/panel/>:
 2. Press "Open the floating panel" and place it beside the video (Chrome or Edge).
 3. Ask questions as the lecture goes on; the citations open the video at the moment they cite.
 
-The API can also be used directly with [`http/lectures.http`](http/lectures.http) and [`http/questions.http`](http/questions.http) (IntelliJ, or VS Code with the REST Client extension).
+The API is described at <http://localhost:8080/swagger-ui.html> (Swagger UI, generated from the code), where every endpoint can be tried. It can also be used with [`http/lectures.http`](http/lectures.http) and [`http/questions.http`](http/questions.http) (IntelliJ, or VS Code with the REST Client extension).
 
 To run the evaluation with the real models (a few cents): `./mvnw test -Dgroups=eval` with `OPENAI_API_KEY` set. It rewrites [`docs/eval-results.md`](docs/eval-results.md).
 
@@ -111,6 +111,7 @@ To run the evaluation with the real models (a few cents): `./mvnw test -Dgroups=
 - [Architecture and MVP plan](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
 - [Evaluation results](docs/eval-results.md)
+- API reference: Swagger UI at `/swagger-ui.html` and OpenAPI 3.1 at `/v3/api-docs`, on the running application
 
 ## License
 
