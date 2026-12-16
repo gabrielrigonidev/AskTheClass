@@ -7,7 +7,7 @@
 
 | File | Lecture | Length | License |
 | --- | --- | --- | --- |
-| `sample-lecture.vtt` | Short synthetic lecture written for this project | 3 min | Same as the repository |
+| `sample-lecture.vtt` | Short synthetic lecture written for this project | 3 min | [MIT](../LICENSE), like the code |
 | `mit-15773-sp24-lec06-embeddings.vtt` | MIT 15.773 Hands-On Deep Learning, lecture 6: Deep Learning for Natural Language – Embeddings | 1 h 18 min | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
 
 ### Attribution
