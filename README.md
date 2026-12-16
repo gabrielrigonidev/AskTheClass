@@ -14,11 +14,11 @@ The floating panel following a real MIT OpenCourseWare lecture: an answer stream
 ## What it does
 
 - **Answers grounded in the lecture so far.** A question asked at minute 23 can only use what was said by minute 23, including the last seconds, before they are even indexed. Asked too early, it gets "The lecture has not covered this yet." instead of an answer from the model's general knowledge.
-- **Citations you can check.** Every answer cites the spans it uses; each citation links to that moment of the video. Citations the model invents are dropped.
+- **Citations you can check.** Every answer cites the spans it uses; a citation shows what was said there and links to that moment of the video. Citations the model invents are dropped.
 - **Streamed answers.** Tokens arrive over Server-Sent Events; the first one shows up about 1 to 2 seconds after the question. Reconnecting never calls the model twice.
 - **Listens to the lecture.** The panel captures the audio of the tab playing the video (or a microphone), cuts it at pauses into pieces of about 15 seconds and encodes them as Opus in the browser, ten times smaller than WAV; the backend transcribes each piece with `gpt-transcribe`, guided by the lecture's glossary. The audio is never stored.
 - **Block summaries.** Every 10 minutes of lecture gets a short summary a few seconds after the block ends.
-- **A floating panel.** A static page that opens as an always-on-top window (Document Picture-in-Picture) to sit beside the video.
+- **A floating panel.** A static page that opens as an always-on-top window (Document Picture-in-Picture) to sit beside the video, with the answers, the transcript so far and the block summaries.
 
 ## Results
 
@@ -103,16 +103,16 @@ Then open <http://localhost:8080/panel/>:
 
 **Live, with a lecture playing in your browser** (needs OpenAI; about US$ 0.27 per hour of audio for the transcription):
 
-1. Open the lecture video in a Chrome or Edge tab, at its start.
-2. In the panel, open "Or listen to a lecture as it plays": give a title, the video URL (for the citation links), and optionally a topic and the technical terms of the lecture. Keep "a browser tab" and press "Start listening".
-3. In the share dialog, pick the video's tab, keep "Also share tab audio" on, and play the video.
-4. Press "Open the floating panel" and place it beside the video. The panel shows what it heard; ask questions as the lecture goes on. "Stop" ends the lecture.
+1. Open the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/) in a Chrome or Edge tab, at its start.
+2. In the panel, press "Fill in the MIT example" (or give your lecture's title, video URL and, optionally, its topic and technical terms), keep "a browser tab" and press "Start listening".
+3. In the share dialog, pick the video's tab and keep "Also share tab audio" on. The floating panel opens; if the browser asks for a click first, press "Open the floating panel".
+4. Play the video at normal speed: the minutes in the answers count the audio heard, so a pause or a jump shifts them. The level meter shows the sound arriving, and the Transcript tab shows what was heard. Ask questions as the lecture goes on; "Stop" ends the lecture.
 
 **Replayed from the captions**, with no transcription cost:
 
-1. Under "Or start a replay", pick [`datasets/lectures/mit-15773-sp24-lec06-embeddings.vtt`](datasets/lectures/) at speed 1 and press "Start replay"; at the same moment, start the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/). A higher speed (20, for example) shows summaries sooner, without the video.
+1. Under "Or replay a lecture from its captions", pick [`datasets/lectures/mit-15773-sp24-lec06-embeddings.vtt`](datasets/lectures/) at speed 1 and press "Start replay"; at the same moment, start the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/). A higher speed (20, for example) shows summaries sooner, without the video.
 2. Press "Open the floating panel" and place it beside the video (Chrome or Edge).
-3. Ask questions as the lecture goes on; the citations open the video at the moment they cite.
+3. Ask questions as the lecture goes on; a citation shows what was said and links to that moment of the video.
 
 The API is described at <http://localhost:8080/swagger-ui.html> (Swagger UI, generated from the code), where every endpoint can be tried. It can also be used with [`http/lectures.http`](http/lectures.http) and [`http/questions.http`](http/questions.http) (IntelliJ, or VS Code with the REST Client extension).
 
