@@ -8,6 +8,9 @@ import com.asktheclass.lecture.Lecture;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
 import com.asktheclass.shared.Timestamps;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/lectures")
+@Tag(name = "Lectures")
 class LectureController {
 
 	private final LectureService lectures;
@@ -30,12 +34,19 @@ class LectureController {
 	}
 
 	@PostMapping
+	@Operation(summary = "Create a lecture", description = """
+			Creates a lecture that has not started yet. `sourceUrl` is the lecture video: answers \
+			link each citation to its moment in it.""")
+	@ApiResponse(responseCode = "201", description = "Created; `Location` points to the lecture")
 	ResponseEntity<LectureResponse> create(@Valid @RequestBody CreateLectureRequest request) {
 		Lecture lecture = lectures.create(request.title().strip(), request.sourceUrl());
 		return ResponseEntity.created(URI.create("/lectures/" + lecture.id())).body(LectureResponse.of(lecture));
 	}
 
 	@GetMapping("/{id}")
+	@Operation(summary = "Read a lecture", description = """
+			Status (`CREATED`, `LIVE` or `FINISHED`), who feeds it and the lecture clock: how far \
+			the lecture has gone, in milliseconds and as `hh:mm:ss`.""")
 	LectureResponse get(@PathVariable UUID id) {
 		return LectureResponse.of(lectures.get(LectureId.of(id)));
 	}

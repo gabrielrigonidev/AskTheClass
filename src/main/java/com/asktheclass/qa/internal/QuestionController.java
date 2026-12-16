@@ -4,6 +4,12 @@ import java.net.URI;
 import java.util.UUID;
 
 import com.asktheclass.shared.LectureId;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -20,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
 @RestController
+@Tag(name = "Questions")
 class QuestionController {
 
 	private final QuestionService questions;
@@ -28,12 +35,13 @@ class QuestionController {
 		this.questions = questions;
 	}
 
-	/**
-	 * Registers a question at the lecture's current position and starts its answer. The
-	 * answer is read from the {@code Location} stream.
-	 */
 	@PostMapping("/lectures/{id}/questions")
+	@Operation(summary = "Ask a question", description = """
+			Fixes the lecture position now: the answer only uses what was said up to `askedAtMs`, \
+			however late its stream is opened. The answer starts at once; read it from `stream`.""")
+	@ApiResponse(responseCode = "202", description = "Accepted; `Location` and `stream` point to the answer stream")
 	ResponseEntity<QuestionResponse> ask(@PathVariable UUID id,
+			@Parameter(description = "Who asks: letters, digits, `.`, `_` or `-`", example = "student-1")
 			@RequestHeader("X-Student-Id") @NotBlank @Size(max = 64) @Pattern(regexp = "[A-Za-z0-9._-]+") String studentId,
 			@Valid @RequestBody QuestionRequest request) {
 		Question question = questions.ask(LectureId.of(id), studentId, request.text());
@@ -43,11 +51,16 @@ class QuestionController {
 			.body(new QuestionResponse(question.id(), question.askedAtMs(), stream.toString()));
 	}
 
-	/**
-	 * The answer as server-sent events: {@code token} pieces of text, then {@code citations}
-	 * and {@code done}.
-	 */
 	@GetMapping(path = "/questions/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	@Operation(summary = "Stream the answer", description = """
+			Server-sent events: `token` pieces of the answer as the model writes them, then \
+			`citations` (the spans it cites, each with a link to its moment in the video) and `done` \
+			(`ANSWERED`, `NOT_COVERED` or `FAILED`, with the token counts). Opening it again, during \
+			or after the answer, replays it without calling the model again.""")
+	@ApiResponse(responseCode = "200", description = "The answer events",
+			content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+					schema = @Schema(oneOf = { AnswerEvent.Token.class, AnswerEvent.Citations.class,
+							AnswerEvent.Done.class })))
 	Flux<ServerSentEvent<AnswerEvent>> stream(@PathVariable UUID id) {
 		return questions.stream(id)
 			.map(event -> ServerSentEvent.<AnswerEvent>builder().event(event.name()).data(event).build());

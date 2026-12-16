@@ -11,6 +11,10 @@ import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.AskTheClassProperties;
 import com.asktheclass.shared.LectureId;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import org.springframework.http.MediaType;
@@ -23,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 @RestController
+@Tag(name = "Replay")
 class ReplayController {
 
 	private final VttParser parser;
@@ -41,12 +46,16 @@ class ReplayController {
 		this.defaultSpeed = properties.simulator().defaultSpeed();
 	}
 
-	/**
-	 * Parses the uploaded captions, starts the lecture and replays it in the background.
-	 * The file is validated before the lecture starts, so a bad file leaves it CREATED.
-	 */
 	@PostMapping(path = "/lectures/{id}/simulate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	ResponseEntity<ReplayResponse> simulate(@PathVariable UUID id, @RequestPart("file") MultipartFile file,
+	@Operation(summary = "Replay a lecture from its captions", description = """
+			Parses the uploaded WebVTT file, starts the lecture and delivers each caption at its end \
+			time, so its text only exists once it has been said. Answers at once; follow the lecture \
+			with `GET /lectures/{id}`. A file that cannot be parsed leaves the lecture not started.""")
+	@ApiResponse(responseCode = "202", description = "Replay started; `Location` points to the lecture")
+	@ApiResponse(responseCode = "409", description = "The lecture has already started")
+	ResponseEntity<ReplayResponse> simulate(@PathVariable UUID id,
+			@Parameter(description = "Captions in WebVTT (`.vtt`)") @RequestPart("file") MultipartFile file,
+			@Parameter(description = "1 is real time, the default; 20 plays an hour in 3 minutes", example = "20")
 			@RequestParam(required = false) @DecimalMin("0.1") @DecimalMax("1000") Double speed) throws IOException {
 		double replaySpeed = (speed != null) ? speed : defaultSpeed;
 		List<CaptionCue> cues;

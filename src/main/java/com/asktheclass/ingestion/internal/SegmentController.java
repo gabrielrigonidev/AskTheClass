@@ -7,6 +7,9 @@ import com.asktheclass.ingestion.SegmentIngestionService;
 import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
@@ -20,11 +23,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Entry point for segments that come from outside the simulator (real audio in V3). The
- * first segment starts a lecture that has not started yet, with the {@code EXTERNAL} feed;
- * segments for a replayed lecture are rejected. The client finishes the lecture.
+ * Entry point for segments that come from outside the simulator, such as a transcription
+ * client. The first segment starts a lecture that has not started yet, with the
+ * {@code EXTERNAL} feed; segments for a replayed lecture are rejected. The client finishes
+ * the lecture.
  */
 @RestController
+@Tag(name = "Segments")
 class SegmentController {
 
 	private final LectureService lectures;
@@ -37,6 +42,11 @@ class SegmentController {
 	}
 
 	@PostMapping("/lectures/{id}/segments")
+	@Operation(summary = "Add a transcript segment", description = """
+			Adds a timed piece of transcript to a lecture fed from outside the simulator. The first \
+			segment starts the lecture, and each one moves the lecture clock to its `endMs`.""")
+	@ApiResponse(responseCode = "204", description = "Stored")
+	@ApiResponse(responseCode = "409", description = "Behind the lecture clock, or the lecture is replayed or finished")
 	ResponseEntity<Void> add(@PathVariable UUID id, @Valid @RequestBody SegmentRequest request) {
 		LectureId lectureId = LectureId.of(id);
 		lectures.startIfCreated(lectureId, LectureFeed.EXTERNAL);
@@ -45,11 +55,12 @@ class SegmentController {
 		return ResponseEntity.noContent().build();
 	}
 
-	/**
-	 * Ends a lecture fed through this API: closes its open chunk and finishes it. A replayed
-	 * lecture finishes on its own when its caption file ends.
-	 */
 	@PostMapping("/lectures/{id}/finish")
+	@Operation(summary = "Finish a lecture fed through segments", description = """
+			Closes the open chunk and finishes the lecture, which triggers the summary of its last \
+			block. A replayed lecture finishes on its own when its captions end.""")
+	@ApiResponse(responseCode = "204", description = "Finished")
+	@ApiResponse(responseCode = "409", description = "The lecture is not live, or is replayed")
 	ResponseEntity<Void> finish(@PathVariable UUID id) {
 		ingestion.finish(LectureId.of(id), LectureFeed.EXTERNAL);
 		return ResponseEntity.noContent().build();
