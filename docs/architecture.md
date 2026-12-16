@@ -103,7 +103,7 @@ Prompts live in `.st` files (Spring AI templates), outside the Java code: a prom
 | --- | --- | --- |
 | `01_chunking.ipynb` | Chunk size and overlap; token distribution in a real lecture | 2. Simulated lecture |
 | `02_embeddings.ipynb` | 2D projection (UMAP or t-SNE) of the embeddings, colored by lecture minute | 3. Vector search |
-| `03_retrieval_eval.ipynb` | hit@k and MRR charts across configurations; calibration of `max-distance` | 6. Evaluation and README |
+| `03_retrieval_eval.ipynb` | Charts of the hit@k, MRR and `max-distance` tables that `RetrievalEvaluationTest` writes to `docs/eval-results.md` | 6. Evaluation and README |
 | `04_prompts.ipynb` | Experiments with the QA and summary prompts before fixing the `.st` files | 4 and 5 |
 | `05_question_clustering.ipynb` | Prototype of question clustering for the lecturer dashboard | V2 |
 
@@ -166,7 +166,7 @@ Incremental summary per 10-minute block.
 - `BlockSummaryTrigger`: listens to `ChunkCreated`; a chunk that ends past a block boundary means the blocks before it are complete, and those with no summary yet are summarized. On `LectureFinished`, it also summarizes the partial last block. Both listeners run with no transaction (`propagation = NOT_SUPPORTED`), so no connection is held while the model is called.
 - `BlockSummarizer`: under a per-lecture lock, skips blocks that already have a summary or no speech, reads each block's text with `SegmentIngestionService.textBetween`, calls the `ChatClient` (2 to 4 bullet points, only from the transcript) and, in a short transaction, inserts with `ON CONFLICT DO NOTHING` and publishes `BlockSummarized`.
 - `SummaryService`: public API to list the summaries of a lecture.
-- `SummaryStream`: listens to `BlockSummarized` and pushes each new summary to the lecture's open SSE streams, for the floating panel (milestone 6).
+- `SummaryStream`: one multicast sink per lecture with open streams. A stream subscribes to the live sink first, then reads the stored summaries, and sends each block once, so a summary written in between is not missed. A `@TransactionalEventListener` pushes `BlockSummarized` after the commit. The stream stays open until the client leaves or the async timeout (2 minutes) ends it; `EventSource` reconnects and gets the stored ones again.
 - Event: `BlockSummarized(lectureId, summary)`.
 
 ### qa
@@ -237,7 +237,7 @@ Nine endpoints cover the MVP. Errors follow Problem Details (RFC 9457), which Sp
 | POST | `/lectures/{id}/segments` | ingestion | Receives an external segment (entry point for real audio in V3); the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
 | POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
-| GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries as they are written (`summary` events); used by the floating panel (milestone 6) |
+| GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries (`summary` events, `id` = block index): those already written, then each new one; used by the floating panel |
 | POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header, body `{"text"}`), fixes `asked_at_ms`, starts the answer and answers `202` with `questionId`, `askedAtMs` and the stream URL |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
 
@@ -254,7 +254,10 @@ Separating the question `POST` from the stream `GET` lets a client reconnect wit
 The MVP's only frontend (ADR 0008), added in milestone 6: a static page served by the application at `/panel/`, written in HTML, CSS and plain JavaScript, with no framework and no build step.
 
 - The page opens an always-on-top window with the Document Picture-in-Picture API (Chrome and Edge), so the panel stays beside the video whatever app plays it. Other browsers get the same panel in a normal small window.
-- It shows the lecture clock (`GET /lectures/{id}`, read every few seconds), a field to ask a question (`POST /lectures/{id}/questions`) with the answer streamed from `GET /questions/{id}/stream` and its citations, and the block summaries: those already written (`GET /lectures/{id}/summaries`), then each new one (`GET /lectures/{id}/summaries/stream`).
+- Files in `src/main/resources/static/panel/` (`index.html`, `panel.css`, `panel.js`), served at `/panel/` (`/panel` redirects, because the page loads its files by relative path).
+- The page follows a lecture by id (`?lecture=` in the URL) or starts a replay of an uploaded `.vtt` at a chosen speed. "Open the floating panel" moves the panel element into the Picture-in-Picture window, so the same scripts keep running; elsewhere it opens `?popup=1` in a small window.
+- It shows the lecture clock (`GET /lectures/{id}`, read every second), a field to ask a question (`POST /lectures/{id}/questions`, with a student id kept in `localStorage`) and the answers, newest first, streamed from `GET /questions/{id}/stream`. When the citations arrive, `[C1]` markers become links to the moment in the video; invented ids are dropped. A summaries tab lists the block summaries from `GET /lectures/{id}/summaries/stream`, with a count of the new ones.
+- Text from the server or the model is inserted with `textContent`, never as HTML, and only `http` or `https` links are followed.
 - It uses only the public API; the summary stream is the one endpoint added for it.
 
 ## Main flows and events
@@ -340,7 +343,7 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 | Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver`, `NotCoveredFilter` | JUnit, AssertJ | Yes |
 | Modularity | No module touches another's `internal`; generates the module documentation | Spring Modulith `ApplicationModules.verify()` | Yes |
 | Integration | Ingestion → chunk → embedding → search, with real Postgres and stub models | Testcontainers (`pgvector/pgvector`), Modulith `Scenario` for events | Yes |
-| Evaluation | Retrieval and answer quality on a real lecture | `RetrievalEvaluationTest` tagged `eval`, real key | No, manual |
+| Evaluation | Retrieval and answer quality on a real lecture | `RetrievalEvaluationTest` tagged `eval`, real key, a few cents per run | No, manual |
 
 **Tests worth showcasing in the README**
 
@@ -353,10 +356,10 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 
 **Evaluation set**
 
-- `datasets/eval/<lecture>.json` with 20 to 30 items: question, the lecture position at which it is asked, and the time range of the correct answer.
-- Metrics: hit@k (the correct span is among the k retrieved) and MRR (mean reciprocal rank of the correct span).
-- The test writes its results to `docs/eval-results.md`, so every change to chunking or `top-k` shows up as a before/after in the Git history.
-- Suggested comparison for the README: chunks of 150, 250 and 400 tokens, with and without overlap.
+- `datasets/eval/<lecture>.json`: each item has the question, the lecture position at which it is asked, the time range of the answer when there is one, and the expected outcome (`ANSWERED` or `NOT_COVERED`). For the MIT lecture: 30 questions asked one minute after their answer, 26 of them asked again two minutes before it (`-early`), and 8 off-topic questions.
+- `RetrievalEvaluationTest` (in `qa.internal`, to drive `AnswerGenerator` at each item's position) replays the whole lecture at once, then searches and answers each item at its own position: every search only sees what was said by then, so the candidates are those of a live question.
+- Metrics: hit@k (a candidate overlapping the answer span is among the first k) and MRR (mean reciprocal rank of the first such candidate); answers by expected outcome, and whether they cite the annotated span; the distance of the nearest chunk, to calibrate `max-distance`. The test fails if a question asked before its answer retrieves or cites it.
+- The test writes `docs/eval-results.md`, so every change to chunking, prompts or `top-k` shows up as a before/after in the Git history. `-Deval.answers=false` measures retrieval only, with no chat call, and updates only its row of the chunk size table: `-Dasktheclass.chunking.target-tokens=150` compares chunk sizes.
 
 ## Implementation roadmap
 
@@ -374,6 +377,7 @@ Six milestones in sequence; each ends with something demonstrable and a tagged c
    - Done when: the MIT lecture (1 h 18 min) produces 8 summaries: 7 full blocks while it plays and the partial last one when it finishes.
 6. **Evaluation, floating panel and README**: 20 to 30 questions, `RetrievalEvaluationTest`, chunk size comparison, `max-distance` calibration, the floating panel with the summary stream, ADRs and a demo GIF of the panel beside the video.
    - Done when: the README shows the hit@k and MRR table, the demo GIF and the steps to run with and without a key.
+   - Chunk size: 250 tokens kept after the evaluation (150: MRR 0.759, 250: 0.786, 400: 0.804); 400 is ahead by one question out of 30 and sends 60% more text to the chat model per answer.
 
 ## Recorded decisions and open points
 
@@ -397,7 +401,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 
 - [x] Dataset lecture: MIT OCW 15.773 Hands-On Deep Learning (Spring 2024), lecture 6, "Deep Learning for Natural Language – Embeddings", human-made captions under CC BY-NC-SA 4.0 (attribution in `datasets/README.md`). YouTube auto-captions were avoided: they repeat each line across consecutive cues and would need de-duplication in `VttParser`.
 - [x] Vector search with a selective filter: exact search per lecture, no HNSW index (ADR 0009). A search across many lectures would bring back HNSW with pgvector's iterative index scans.
-- [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? Measure with the evaluation set.
+- [ ] Hybrid search: does adding keyword search (Postgres full-text) to the embeddings help with exact technical terms? In the retrieval experiments it found 2 more of 30 answers in the top 3. The evaluation misses 3 of 30 in the top 5 (see `docs/eval-results.md`); measure hybrid search on the same set before adopting it.
 - [ ] Conversation context: include the same student's last questions in the prompt, or keep every question independent in the MVP.
 - [ ] Idempotency of listeners: confirm how the Modulith event registry redelivers and cover it with a test.
 - [ ] Floating panel and the video player: pace the replay by the player's time (pause, seek) instead of the wall clock, with the page embedding the player and reporting its position. Without it, the replay and the video start together and drift apart when the video is paused. Decide in milestone 6.
