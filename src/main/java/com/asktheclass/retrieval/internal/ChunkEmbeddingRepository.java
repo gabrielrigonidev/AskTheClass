@@ -42,10 +42,12 @@ public class ChunkEmbeddingRepository {
 			.single();
 	}
 
-	/** End of the latest indexed chunk of the lecture, or 0 when none is indexed. */
-	public long indexedUpToMs(LectureId lectureId) {
-		return jdbc.sql("SELECT COALESCE(MAX(end_ms), 0) FROM chunk_embedding WHERE lecture_id = :lectureId")
+	/** End of the latest indexed chunk of the lecture that ended by {@code upToMs}, or 0. */
+	public long indexedUpToMs(LectureId lectureId, long upToMs) {
+		return jdbc
+			.sql("SELECT COALESCE(MAX(end_ms), 0) FROM chunk_embedding WHERE lecture_id = :lectureId AND end_ms <= :upToMs")
 			.param("lectureId", lectureId.value())
+			.param("upToMs", upToMs)
 			.query(Long.class)
 			.single();
 	}

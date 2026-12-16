@@ -37,9 +37,10 @@ public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunk
 	 * @param topK candidates returned by a search
 	 * @param maxDistance cosine distance above which a candidate is dropped (0 = same
 	 * direction, 1 = unrelated)
+	 * @param recentMaxTokens cap for the recent-speech candidate, keeping its newest part
 	 */
 	public record Retrieval(@Min(1) @Max(50) int topK,
-			@DecimalMin("0.0") @DecimalMax("2.0") double maxDistance) {
+			@DecimalMin("0.0") @DecimalMax("2.0") double maxDistance, @Min(20) int recentMaxTokens) {
 	}
 
 	/**

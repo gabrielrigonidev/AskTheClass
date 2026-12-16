@@ -21,12 +21,16 @@ spring:
     multipart:
       max-file-size: 5MB
       max-request-size: 5MB
+  mvc:
+    async:
+      # Answer streams (SSE) last seconds; the container default of 30 s is too tight for a slow model.
+      request-timeout: 2m
   ai:
     # Both the OpenAI and the Ollama starters are on the classpath: each model type names
     # its provider, and the types the application does not use are switched off.
     # The OpenAI key is read from the OPENAI_API_KEY environment variable.
     model:
-      chat: none # questions arrive in milestone 4
+      chat: openai
       embedding: openai
       image: none
       audio:
@@ -35,6 +39,12 @@ spring:
       moderation: none
       decision: none
     openai:
+      chat:
+        options:
+          model: gpt-6-luna
+          # Caps the cost of one answer. Counts the model's reasoning tokens too, so it is well above
+          # the 120 words the prompt asks for.
+          max-completion-tokens: 1000
       embedding:
         options:
           model: text-embedding-3-small
@@ -53,6 +63,9 @@ asktheclass:
     overlap-sentences: 1
   retrieval:
     top-k: 5
-    max-distance: 0.6 # to calibrate with the evaluation set (milestone 6)
+    # Pre-filter only: drops questions far from the lecture without calling the chat model.
+    # Whether a near question is covered yet is decided by the model (ADR 0011).
+    max-distance: 0.75
+    recent-max-tokens: 600 # cap for the recent-speech candidate
   simulator:
     default-speed: 1.0

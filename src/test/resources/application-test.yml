@@ -1,7 +1,8 @@
 spring:
   ai:
     model:
-      # Tests never call a model: TestAiConfiguration provides a deterministic embedding stub.
+      # Tests never call a model: TestAiConfiguration provides deterministic stubs.
+      chat: none
       embedding: none
 
 asktheclass:

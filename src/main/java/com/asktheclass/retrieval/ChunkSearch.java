@@ -10,7 +10,6 @@ import com.asktheclass.shared.AskTheClassProperties;
 import com.asktheclass.shared.LectureId;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Public API of the retrieval module: semantic search over what a lecture has already said.
@@ -18,6 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
  * This is where the core rule is enforced: a search only sees chunks that ended by the
  * position the question was asked at, so an answer can never use something the lecturer
  * has not said yet.
+ * <p>
+ * No method opens a transaction: each one runs a single statement, and {@link #search}
+ * calls the embedding model, which must not hold a database connection while it waits.
  */
 @Service
 public class ChunkSearch {
@@ -35,12 +37,11 @@ public class ChunkSearch {
 	}
 
 	/**
-	 * End of the latest indexed chunk of the lecture, or 0 when none is indexed yet. What
-	 * was said after it is recent speech.
+	 * End of the latest indexed chunk of the lecture that ended by {@code upToMs}, or 0 when
+	 * there is none. What was said between it and {@code upToMs} is recent speech.
 	 */
-	@Transactional(readOnly = true)
-	public long indexedUpToMs(LectureId lectureId) {
-		return embeddings.indexedUpToMs(lectureId);
+	public long indexedUpToMs(LectureId lectureId, long upToMs) {
+		return embeddings.indexedUpToMs(lectureId, upToMs);
 	}
 
 	/**
@@ -49,7 +50,6 @@ public class ChunkSearch {
 	 * 0009), scores the recent speech as one more candidate, drops the candidates farther
 	 * than {@code asktheclass.retrieval.max-distance} and returns the nearest {@code k}.
 	 */
-	@Transactional(readOnly = true)
 	public SearchResult search(SearchRequest request) {
 		RecentSpeech recent = request.recentSpeech();
 		List<String> texts = (recent != null) ? List.of(request.question(), recent.text())

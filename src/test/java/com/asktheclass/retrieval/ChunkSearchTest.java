@@ -131,7 +131,8 @@ class ChunkSearchTest {
 
 	/** What was said after the last indexed chunk, as the qa module will build it. */
 	private RecentSpeech recentSpeech(LectureId id) {
-		TranscriptExcerpt excerpt = ingestion.textBetween(id, search.indexedUpToMs(id), LECTURE_POSITION_MS)
+		long indexedUpToMs = search.indexedUpToMs(id, LECTURE_POSITION_MS);
+		TranscriptExcerpt excerpt = ingestion.textBetween(id, indexedUpToMs, LECTURE_POSITION_MS, 600)
 			.orElseThrow();
 		return new RecentSpeech(excerpt.startMs(), excerpt.endMs(), excerpt.text());
 	}

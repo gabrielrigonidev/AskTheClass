@@ -13,6 +13,11 @@ import org.springframework.context.annotation.Bean;
 public class TestAiConfiguration {
 
 	@Bean
+	ScriptedChatModel chatModel() {
+		return new ScriptedChatModel();
+	}
+
+	@Bean
 	EmbeddingModel embeddingModel(AskTheClassProperties properties) {
 		return new WordHashingEmbeddingModel(properties.ai().embeddingDimensions());
 	}

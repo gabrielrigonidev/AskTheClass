@@ -1,5 +1,7 @@
 package com.asktheclass.ingestion;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -11,6 +13,7 @@ import com.asktheclass.ingestion.internal.SegmentRepository;
 import com.asktheclass.lecture.LectureFeed;
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
+import com.asktheclass.shared.TokenCounter;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,10 +33,13 @@ public class SegmentIngestionService {
 
 	private final Chunker chunker;
 
+	private final TokenCounter tokens;
+
 	private final ApplicationEventPublisher events;
 
 	SegmentIngestionService(LectureService lectures, SegmentRepository segments, ChunkRepository chunks,
-			Chunker chunker, ApplicationEventPublisher events) {
+			Chunker chunker, TokenCounter tokens, ApplicationEventPublisher events) {
+		this.tokens = tokens;
 		this.lectures = lectures;
 		this.segments = segments;
 		this.chunks = chunks;
@@ -69,17 +75,30 @@ public class SegmentIngestionService {
 
 	/**
 	 * What was said in a time range: the segments that ended after {@code fromMs} and by
-	 * {@code toMs}, joined in order. Empty when no segment ended in the range.
+	 * {@code toMs}, joined in order. When they add up to more than {@code maxTokens}, the
+	 * oldest segments are dropped, so the excerpt keeps the newest speech and its start
+	 * stays exact; the newest segment is always kept. Empty when no segment ended in the
+	 * range.
 	 */
 	@Transactional(readOnly = true)
-	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs) {
+	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs, int maxTokens) {
 		List<Segment> spoken = segments.findEndingBetween(lectureId, fromMs, toMs);
-		if (spoken.isEmpty()) {
+		Deque<Segment> kept = new ArrayDeque<>();
+		int total = 0;
+		for (Segment segment : spoken.reversed()) {
+			int count = tokens.count(segment.text()) + 1;
+			if (!kept.isEmpty() && total + count > maxTokens) {
+				break;
+			}
+			kept.addFirst(segment);
+			total += count;
+		}
+		if (kept.isEmpty()) {
 			return Optional.empty();
 		}
-		long startMs = spoken.stream().mapToLong(Segment::startMs).min().orElseThrow();
-		String text = spoken.stream().map(Segment::text).collect(Collectors.joining(" "));
-		return Optional.of(new TranscriptExcerpt(startMs, spoken.getLast().endMs(), text));
+		long startMs = kept.stream().mapToLong(Segment::startMs).min().orElseThrow();
+		String text = kept.stream().map(Segment::text).collect(Collectors.joining(" "));
+		return Optional.of(new TranscriptExcerpt(startMs, kept.getLast().endMs(), text));
 	}
 
 	private void store(LectureId lectureId, List<ClosedChunk> closed) {
