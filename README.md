@@ -4,7 +4,7 @@
 
 Replays a recorded lecture as if it were live and answers student questions using only what the lecturer has already said, citing the minute it was said.
 
-> Status: milestone 4 of 6 (questions answered with RAG over what has been said, streamed with citations; summaries arrive in milestone 5). See the [roadmap](docs/architecture.md#implementation-roadmap).
+> Status: milestone 5 of 6 (questions answered with RAG over what has been said, streamed with citations, and a summary of every 10-minute block; the floating panel arrives in milestone 6). See the [roadmap](docs/architecture.md#implementation-roadmap).
 
 ## Stack
 
@@ -54,6 +54,15 @@ data:{"status":"ANSWERED","promptTokens":1415,"completionTokens":131}
 The first token arrived 0.9 to 2.2 seconds after the stream was opened.
 
 A question about something the lecturer has not said yet gets "The lecture has not covered this yet." instead of an answer from the model's general knowledge.
+
+Every 10 minutes of lecture also gets a summary, written a few seconds after the block ends; the last, partial block is summarized when the lecture finishes. `GET /lectures/{id}/summaries` lists them. From a real run with the MIT lecture, the block from 00:10:00 to 00:20:00:
+
+```text
+- Word embeddings should capture both distances and directions between related words, such as the relationship between young and adult animals.
+- A single embedding struggles with words like "bank," whose meaning depends on context; transformers will make embeddings contextual.
+- Standalone embeddings can be learned from text: words that appear in similar contexts are likely related.
+- Here, context means a sentence, and co-occurrence counts how often each pair of words appears in the same sentence.
+```
 
 ## Documentation
 

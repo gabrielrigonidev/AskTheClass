@@ -72,3 +72,6 @@ Content-Type: text/vtt
 
 < ../datasets/lectures/mit-15773-sp24-lec06-embeddings.vtt
 --vtt--
+
+### Block summaries written so far (one per 10 minutes; the last, partial one when the lecture finishes)
+GET {{host}}/lectures/{{realLectureId}}/summaries
