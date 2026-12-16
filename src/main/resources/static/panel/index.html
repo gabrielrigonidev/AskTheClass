@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>AskTheClass</title>
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="panel.css">
+	<script src="panel.js" defer></script>
+</head>
+<body>
+<main class="page">
+	<header class="intro">
+		<h1>AskTheClass</h1>
+		<p>Ask about a lecture while it plays. Answers use only what the lecturer has said so far and link to the minute it was said.</p>
+	</header>
+
+	<section class="setup" aria-labelledby="setup-title">
+		<h2 id="setup-title">Lecture</h2>
+		<form id="follow-form" class="row">
+			<label for="lecture-id">Lecture id</label>
+			<input id="lecture-id" name="lectureId" required autocomplete="off" spellcheck="false"
+				   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+				   placeholder="00000000-0000-0000-0000-000000000000">
+			<button type="submit">Follow</button>
+		</form>
+
+		<details id="replay">
+			<summary>Or start a replay of a caption file</summary>
+			<form id="replay-form" class="stack">
+				<label>Title <input name="title" required maxlength="200" value="Deep Learning for Natural Language: Embeddings"></label>
+				<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"
+						value="https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/"></label>
+				<label>Captions (.vtt) <input name="file" type="file" accept=".vtt,text/vtt" required></label>
+				<label>Speed <input name="speed" type="number" min="0.1" max="1000" step="0.1" value="1"></label>
+				<button type="submit">Start replay</button>
+			</form>
+		</details>
+
+		<p>
+			<button id="float-button" type="button" disabled>Open the floating panel</button>
+		</p>
+		<p class="hint">The floating panel stays on top of every window, so it can sit beside the video (Chrome and Edge). Other browsers open it in a small window.</p>
+		<p id="setup-error" class="error" role="alert" hidden></p>
+	</section>
+
+	<div id="panel-home">
+		<aside id="panel" class="panel" aria-label="AskTheClass panel" hidden>
+			<header class="clock">
+				<span id="lecture-title" class="title"></span>
+				<span id="lecture-status" class="badge"></span>
+				<time id="lecture-time" class="time">00:00:00</time>
+			</header>
+
+			<form id="ask-form" class="ask">
+				<label class="visually-hidden" for="question">Your question</label>
+				<textarea id="question" rows="2" maxlength="1000" required placeholder="Ask about what was said…"></textarea>
+				<button type="submit">Ask</button>
+			</form>
+			<p id="ask-error" class="error" role="alert" hidden></p>
+
+			<div class="tabs" role="tablist">
+				<button id="tab-answers" type="button" role="tab" aria-selected="true" aria-controls="answers-view">Answers</button>
+				<button id="tab-summaries" type="button" role="tab" aria-selected="false" aria-controls="summaries-view">
+					Summaries <span id="new-summaries" class="count" hidden></span>
+				</button>
+			</div>
+
+			<section id="answers-view" class="view" role="tabpanel" aria-labelledby="tab-answers">
+				<p id="answers-empty" class="empty">Your questions and their answers appear here.</p>
+				<ol id="answers" class="answers"></ol>
+			</section>
+
+			<section id="summaries-view" class="view" role="tabpanel" aria-labelledby="tab-summaries" hidden>
+				<p id="summaries-empty" class="empty">A summary appears after every 10 minutes of lecture.</p>
+				<ol id="summaries" class="summaries"></ol>
+			</section>
+		</aside>
+	</div>
+</main>
+
+<template id="answer-template">
+	<li class="answer">
+		<p class="question"><span class="asked-at"></span> <span class="question-text"></span></p>
+		<p class="answer-text" aria-live="polite"></p>
+		<p class="answer-status"></p>
+	</li>
+</template>
+
+<template id="summary-template">
+	<li class="summary">
+		<h3 class="summary-range"></h3>
+		<ul class="summary-points"></ul>
+	</li>
+</template>
+</body>
+</html>
