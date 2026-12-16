@@ -59,14 +59,15 @@ class OpenApiConfiguration {
 					new Tag().name("Replay").description("Play a recorded lecture from its captions as if it were live"),
 					new Tag().name("Segments")
 						.description("Feed a lecture from outside the simulator, such as a transcription client"),
+					new Tag().name("Live audio").description("Transcribe the lecture's audio as it plays, in pieces"),
 					new Tag().name("Questions").description("Ask about what was said so far and stream the answer"),
 					new Tag().name("Summaries").description("A summary of every 10 minutes of lecture")));
 	}
 
 	/**
 	 * Documents the errors as Problem Details: adds {@code 400} (invalid id, parameter or body)
-	 * to every operation and {@code 404} (unknown id) to those with an id, and gives every 4xx
-	 * response, including the conflicts documented on the controllers, the Problem Details body.
+	 * to every operation and {@code 404} (unknown id) to those with an id, and gives every error
+	 * response, including those documented on the controllers, the Problem Details body.
 	 */
 	@Bean
 	OpenApiCustomizer problemDetailResponses() {
@@ -86,7 +87,7 @@ class OpenApiConfiguration {
 					responses.putIfAbsent("404", new ApiResponse().description("No lecture or question with this id"));
 				}
 				responses.forEach((status, response) -> {
-					if (status.startsWith("4")) {
+					if (status.startsWith("4") || status.startsWith("5")) {
 						response.setContent(problem);
 					}
 				});

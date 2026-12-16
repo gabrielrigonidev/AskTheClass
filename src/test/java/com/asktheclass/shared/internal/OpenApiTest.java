@@ -22,10 +22,10 @@ class OpenApiTest {
 		docs.extractingPath("$.paths").asMap()
 			.containsOnlyKeys("/lectures", "/lectures/{id}", "/lectures/{id}/simulate", "/lectures/{id}/segments",
 					"/lectures/{id}/finish", "/lectures/{id}/questions", "/questions/{id}/stream",
-					"/lectures/{id}/summaries", "/lectures/{id}/summaries/stream");
+					"/lectures/{id}/summaries", "/lectures/{id}/summaries/stream", "/lectures/{id}/audio");
 		docs.extractingPath("$.tags[*].name")
 			.asArray()
-			.containsExactly("Lectures", "Replay", "Segments", "Questions", "Summaries");
+			.containsExactly("Lectures", "Replay", "Segments", "Live audio", "Questions", "Summaries");
 	}
 
 	@Test
@@ -38,6 +38,11 @@ class OpenApiTest {
 			.containsOnlyKeys("application/problem+json");
 		docs.extractingPath("$.paths['/questions/{id}/stream'].get.responses['200'].content").asMap()
 			.containsOnlyKeys("text/event-stream");
+		for (String status : new String[] { "400", "404", "409", "502", "503" }) {
+			docs.extractingPath("$.paths['/lectures/{id}/audio'].post.responses['" + status + "'].content")
+				.asMap()
+				.containsOnlyKeys("application/problem+json");
+		}
 		docs.extractingPath("$.components.schemas").asMap().containsKeys("ProblemDetail", "Token", "Citations", "Done");
 	}
 

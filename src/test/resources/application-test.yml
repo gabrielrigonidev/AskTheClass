@@ -4,6 +4,8 @@ spring:
       # Tests never call a model: TestAiConfiguration provides deterministic stubs.
       chat: none
       embedding: none
+      audio:
+        transcription: none
 
 asktheclass:
   ai:

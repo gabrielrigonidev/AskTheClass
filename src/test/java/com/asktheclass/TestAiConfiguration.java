@@ -18,6 +18,11 @@ public class TestAiConfiguration {
 	}
 
 	@Bean
+	ScriptedTranscriptionModel transcriptionModel() {
+		return new ScriptedTranscriptionModel();
+	}
+
+	@Bean
 	EmbeddingModel embeddingModel(AskTheClassProperties properties) {
 		return new WordHashingEmbeddingModel(properties.ai().embeddingDimensions());
 	}

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -16,7 +17,8 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("asktheclass")
 public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunking chunking,
-		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Summary summary, @Valid @NotNull Simulator simulator) {
+		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Summary summary, @Valid @NotNull Simulator simulator,
+		@Valid @NotNull Transcription transcription) {
 
 	/**
 	 * @param embeddingDimensions size of the embedding vectors; also the Flyway placeholder
@@ -58,6 +60,23 @@ public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunk
 	 * @param defaultSpeed replay speed when the request does not give one (1.0 = real time)
 	 */
 	public record Simulator(@DecimalMin("0.1") @DecimalMax("1000") double defaultSpeed) {
+	}
+
+	/**
+	 * @param model transcription model, sent with every request
+	 * @param language ISO-639-1 code of the lectures ({@code en}); blank lets the model detect it
+	 * @param previousTextChars end of the previous piece's text sent in the transcription prompt,
+	 * so a sentence cut by a pause and the spelling of terms carry over
+	 * @param maxPieceSeconds longest piece of audio accepted in one request
+	 */
+	public record Transcription(@NotBlank String model, String language, @Min(0) @Max(1000) int previousTextChars,
+			@Min(1) @Max(60) int maxPieceSeconds) {
+
+		/** The language to send, or null to let the model detect it. */
+		public String languageOrNull() {
+			return (language == null || language.isBlank()) ? null : language.strip();
+		}
+
 	}
 
 }

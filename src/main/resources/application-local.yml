@@ -7,6 +7,9 @@ spring:
     model:
       chat: ollama
       embedding: ollama
+      # Ollama does not transcribe: live audio is not available in this profile.
+      audio:
+        transcription: none
     ollama:
       chat:
         options:

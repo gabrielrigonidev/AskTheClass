@@ -35,7 +35,8 @@ spring:
       image: none
       audio:
         speech: none
-        transcription: none
+        # Pieces of live audio sent by the panel.
+        transcription: openai
       moderation: none
       decision: none
     openai:
@@ -48,6 +49,9 @@ spring:
       embedding:
         options:
           model: text-embedding-3-small
+      audio:
+        transcription:
+          model: ${asktheclass.transcription.model}
 
 management:
   endpoints:
@@ -78,3 +82,10 @@ asktheclass:
     block-minutes: 10
   simulator:
     default-speed: 1.0
+  transcription:
+    model: gpt-transcribe
+    # The language of the lectures; leave it blank to let the model detect it.
+    language: en
+    # End of the text said before a piece, sent with the glossary to guide the spelling.
+    previous-text-chars: 200
+    max-piece-seconds: 30
