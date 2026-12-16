@@ -21,16 +21,16 @@ class AskTheClassApplicationTests {
 				WHERE table_schema = 'public' AND table_name <> 'flyway_schema_history'
 				""").query(String.class).list();
 
-		assertThat(tables).contains("lecture", "event_publication", "transcript_segment", "chunk");
+		assertThat(tables).contains("lecture", "event_publication", "transcript_segment", "chunk", "chunk_embedding");
 	}
 
 	@Test
-	void databaseProvidesPgvector() {
-		long available = jdbc.sql("select count(*) from pg_available_extensions where name = 'vector'")
+	void installsPgvector() {
+		long installed = jdbc.sql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'")
 			.query(Long.class)
 			.single();
 
-		assertThat(available).isEqualTo(1);
+		assertThat(installed).isEqualTo(1);
 	}
 
 }

@@ -3,6 +3,7 @@ package com.asktheclass.shared;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -14,7 +15,15 @@ import org.springframework.validation.annotation.Validated;
  */
 @Validated
 @ConfigurationProperties("asktheclass")
-public record AskTheClassProperties(@Valid @NotNull Chunking chunking, @Valid @NotNull Simulator simulator) {
+public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunking chunking,
+		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Simulator simulator) {
+
+	/**
+	 * @param embeddingDimensions size of the embedding vectors; also the Flyway placeholder
+	 * that sizes the {@code vector} column, so it must match the embedding model
+	 */
+	public record Ai(@Min(1) @Max(16000) int embeddingDimensions) {
+	}
 
 	/**
 	 * @param targetTokens chunk size the chunker aims for; a chunk closes at the sentence
@@ -22,6 +31,15 @@ public record AskTheClassProperties(@Valid @NotNull Chunking chunking, @Valid @N
 	 * @param overlapSentences sentences repeated at the start of the next chunk
 	 */
 	public record Chunking(@Min(20) int targetTokens, @PositiveOrZero int overlapSentences) {
+	}
+
+	/**
+	 * @param topK candidates returned by a search
+	 * @param maxDistance cosine distance above which a candidate is dropped (0 = same
+	 * direction, 1 = unrelated)
+	 */
+	public record Retrieval(@Min(1) @Max(50) int topK,
+			@DecimalMin("0.0") @DecimalMax("2.0") double maxDistance) {
 	}
 
 	/**

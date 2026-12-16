@@ -1,6 +1,8 @@
 package com.asktheclass.ingestion;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 import com.asktheclass.ingestion.internal.Chunker;
 import com.asktheclass.ingestion.internal.ChunkRepository;
@@ -63,6 +65,21 @@ public class SegmentIngestionService {
 		lectures.lockLive(lectureId, feed);
 		store(lectureId, chunker.flush(lectureId));
 		lectures.finish(lectureId, feed);
+	}
+
+	/**
+	 * What was said in a time range: the segments that ended after {@code fromMs} and by
+	 * {@code toMs}, joined in order. Empty when no segment ended in the range.
+	 */
+	@Transactional(readOnly = true)
+	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs) {
+		List<Segment> spoken = segments.findEndingBetween(lectureId, fromMs, toMs);
+		if (spoken.isEmpty()) {
+			return Optional.empty();
+		}
+		long startMs = spoken.stream().mapToLong(Segment::startMs).min().orElseThrow();
+		String text = spoken.stream().map(Segment::text).collect(Collectors.joining(" "));
+		return Optional.of(new TranscriptExcerpt(startMs, spoken.getLast().endMs(), text));
 	}
 
 	private void store(LectureId lectureId, List<ClosedChunk> closed) {

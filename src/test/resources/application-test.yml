@@ -1,4 +1,16 @@
-# Small chunks, so the three-minute sample lecture produces several of them.
+spring:
+  ai:
+    model:
+      # Tests never call a model: TestAiConfiguration provides a deterministic embedding stub.
+      embedding: none
+
 asktheclass:
+  ai:
+    embedding-dimensions: 512
+  # Small chunks, so the three-minute sample lecture produces several of them.
   chunking:
     target-tokens: 60
+  retrieval:
+    # The stub's word-overlap vectors are farther apart than real embeddings: texts that
+    # share no word sit at a distance of about 1.
+    max-distance: 0.9

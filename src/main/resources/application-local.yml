@@ -1,5 +1,18 @@
-# Runs without an OpenAI key. Uses its own database because the vector size
-# depends on the Ollama embedding model (see docs/architecture.md).
+# Runs without an OpenAI key, with Ollama (docker compose --profile ollama up -d).
+# Uses its own database because the vector size depends on the embedding model.
 spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/asktheclass_local}
+  ai:
+    model:
+      embedding: ollama
+    ollama:
+      embedding:
+        options:
+          model: nomic-embed-text
+      init:
+        pull-model-strategy: when_missing
+
+asktheclass:
+  ai:
+    embedding-dimensions: 768 # nomic-embed-text

@@ -1,5 +1,7 @@
 package com.asktheclass.ingestion.internal;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 
 import com.asktheclass.ingestion.Segment;
@@ -36,6 +38,22 @@ public class SegmentRepository {
 	}
 
 	/**
+	 * Segments of a lecture that ended after {@code fromMs} and by {@code toMs}, in the order
+	 * they were stored.
+	 */
+	public List<Segment> findEndingBetween(LectureId lectureId, long fromMs, long toMs) {
+		return jdbc.sql("""
+				SELECT start_ms, end_ms, text FROM transcript_segment
+				WHERE lecture_id = :lectureId AND end_ms > :fromMs AND end_ms <= :toMs ORDER BY id
+				""")
+			.param("lectureId", lectureId.value())
+			.param("fromMs", fromMs)
+			.param("toMs", toMs)
+			.query(SegmentRepository::map)
+			.list();
+	}
+
+	/**
 	 * The first {@code limit} segments of a lecture, in the order they were stored.
 	 */
 	public List<Segment> findFirstByLecture(LectureId lectureId, long limit) {
@@ -45,8 +63,12 @@ public class SegmentRepository {
 				""")
 			.param("lectureId", lectureId.value())
 			.param("limit", limit)
-			.query((rs, row) -> new Segment(rs.getLong("start_ms"), rs.getLong("end_ms"), rs.getString("text")))
+			.query(SegmentRepository::map)
 			.list();
+	}
+
+	private static Segment map(ResultSet rs, int row) throws SQLException {
+		return new Segment(rs.getLong("start_ms"), rs.getLong("end_ms"), rs.getString("text"));
 	}
 
 }

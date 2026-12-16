@@ -74,6 +74,8 @@ class SimulatedLectureTest {
 		// "And today, we will talk about embeddings, or to be more precise, standalone
 		// embeddings." spans two cues, from 00:28.760 to 00:34.170.
 		assertSentenceCovered(replay, "or to be more precise, standalone embeddings", 28_760, 34_170);
+		// Retrieval embeds every chunk asynchronously, after the ingestion transactions commit.
+		await().atMost(Duration.ofSeconds(60)).until(() -> embeddedChunks(replay.lectureId()) == replay.chunks().size());
 	}
 
 	@Test
@@ -227,6 +229,13 @@ class SimulatedLectureTest {
 
 	private String status(UUID id) {
 		return jdbc.sql("SELECT status FROM lecture WHERE id = :id").param("id", id).query(String.class).single();
+	}
+
+	private long embeddedChunks(UUID id) {
+		return jdbc.sql("SELECT count(*) FROM chunk_embedding WHERE lecture_id = :id")
+			.param("id", id)
+			.query(Long.class)
+			.single();
 	}
 
 	private long positionMs(UUID id) {

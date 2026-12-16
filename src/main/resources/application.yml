@@ -9,10 +9,35 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/asktheclass}
     username: ${DB_USERNAME:asktheclass}
     password: ${DB_PASSWORD:asktheclass}
+  flyway:
+    placeholders:
+      embedding_dimensions: ${asktheclass.ai.embedding-dimensions}
+  modulith:
+    events:
+      # ChunkCreated carries the chunk text: delete completed publications instead of
+      # keeping them, so the registry holds only events still waiting for a listener.
+      completion-mode: delete
   servlet:
     multipart:
       max-file-size: 5MB
       max-request-size: 5MB
+  ai:
+    # Both the OpenAI and the Ollama starters are on the classpath: each model type names
+    # its provider, and the types the application does not use are switched off.
+    # The OpenAI key is read from the OPENAI_API_KEY environment variable.
+    model:
+      chat: none # questions arrive in milestone 4
+      embedding: openai
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+      decision: none
+    openai:
+      embedding:
+        options:
+          model: text-embedding-3-small
 
 management:
   endpoints:
@@ -21,8 +46,13 @@ management:
         include: health,info,metrics
 
 asktheclass:
+  ai:
+    embedding-dimensions: 1536 # text-embedding-3-small
   chunking:
     target-tokens: 250
     overlap-sentences: 1
+  retrieval:
+    top-k: 5
+    max-distance: 0.6 # to calibrate with the evaluation set (milestone 6)
   simulator:
     default-speed: 1.0

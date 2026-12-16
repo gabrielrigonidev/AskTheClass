@@ -13,7 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /**
  * Full application against a Testcontainers Postgres with pgvector, the {@code test}
- * profile and an instant replay pacer. Every test class using it shares one context and one
+ * profile, an instant replay pacer and model stubs. Every test class using it shares one context and one
  * container, so tests must not rely on an empty database.
  */
 @Target(ElementType.TYPE)
@@ -22,7 +22,7 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import({ TestcontainersConfiguration.class, TestReplayConfiguration.class })
+@Import({ TestcontainersConfiguration.class, TestReplayConfiguration.class, TestAiConfiguration.class })
 public @interface IntegrationTest {
 
 }
