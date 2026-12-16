@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/gabrielrigonidev/AskTheClass/actions/workflows/ci.yml/badge.svg)](https://github.com/gabrielrigonidev/AskTheClass/actions/workflows/ci.yml)
 
-Follows a lecture as it happens and answers student questions using only what the lecturer has already said, citing the minute it was said. A recorded lecture is replayed from its captions as if it were live.
+Follows a lecture as it happens and answers student questions using only what the lecturer has already said, citing the minute it was said. The panel listens to the browser tab playing the lecture, or a recorded lecture is replayed from its captions as if it were live.
 
 <p align="center">
   <img src="docs/images/panel-answer.png" alt="The floating panel answering a question about one-hot vectors, with a link to 00:05:55 of the lecture" width="320">
@@ -16,6 +16,7 @@ The floating panel following a real MIT OpenCourseWare lecture: an answer stream
 - **Answers grounded in the lecture so far.** A question asked at minute 23 can only use what was said by minute 23, including the last seconds, before they are even indexed. Asked too early, it gets "The lecture has not covered this yet." instead of an answer from the model's general knowledge.
 - **Citations you can check.** Every answer cites the spans it uses; each citation links to that moment of the video. Citations the model invents are dropped.
 - **Streamed answers.** Tokens arrive over Server-Sent Events; the first one shows up about 1 to 2 seconds after the question. Reconnecting never calls the model twice.
+- **Listens to the lecture.** The panel captures the audio of the tab playing the video (or a microphone), cuts it at pauses into pieces of about 15 seconds and encodes them as Opus in the browser, ten times smaller than WAV; the backend transcribes each piece with `gpt-transcribe`, guided by the lecture's glossary. The audio is never stored.
 - **Block summaries.** Every 10 minutes of lecture gets a short summary a few seconds after the block ends.
 - **A floating panel.** A static page that opens as an always-on-top window (Document Picture-in-Picture) to sit beside the video.
 
@@ -47,6 +48,8 @@ The core rule held for every question: none asked before its answer retrieved or
 
 ```mermaid
 flowchart LR
+    A["Tab audio, Opus pieces"] -->|"POST /audio"| T["PieceTranscriber: gpt-transcribe"]
+    T -->|"one segment per piece"| S
     V[".vtt captions"] -->|"cue at its end time"| S["SegmentIngestionService"]
     S --> C["Chunker (~250 tokens)"]
     C -->|ChunkCreated| I["ChunkIndexer: embedding"]
@@ -59,13 +62,13 @@ flowchart LR
     B -->|"summary (SSE)"| P
 ```
 
-- **Modular monolith** with Spring Modulith: `lecture`, `simulator`, `ingestion`, `retrieval`, `summary` and `qa` talk through public APIs and events, and a test fails the build on a boundary violation.
+- **Modular monolith** with Spring Modulith: `lecture`, `simulator`, `transcription`, `ingestion`, `retrieval`, `summary` and `qa` talk through public APIs and events, and a test fails the build on a boundary violation.
 - **Own pgvector tables instead of a generic vector store**, so the search is exact and filtered by lecture and by the lecture clock (`end_ms <= asked_at_ms`) in plain SQL ([ADR 0004](docs/adr/0004-own-chunk-tables.md), [ADR 0009](docs/adr/0009-exact-search-per-lecture.md)).
 - **Recent speech as an extra candidate**: what was said after the last indexed chunk is searched too, so a question about the last 30 seconds is answered.
 - **"Not covered yet" decided in two steps**: a distance threshold drops questions far from the lecture with no chat call; for the rest, the model replies with a marker that is never streamed. Measurements showed that no threshold alone can tell "covered" from "said in two minutes" ([ADR 0011](docs/adr/0011-model-decides-not-covered.md)).
 - **No model call inside a database transaction**: asynchronous event listeners and the answer generator hold no connection while the model works.
 - **Idempotent, asynchronous events** with Spring Modulith's JDBC event registry: an event delivered twice never creates a second embedding or summary.
-- **Tests with no network**: Testcontainers for Postgres, deterministic stub models (a word-hashing embedding model and a scripted chat model) for 80+ tests; the evaluation is the only test that calls OpenAI, on demand.
+- **Tests with no network**: Testcontainers for Postgres, deterministic stub models (a word-hashing embedding model, a scripted chat model and a scripted transcription model) for 100+ tests; the evaluation is the only test that calls OpenAI, on demand.
 
 Every decision has a short record in [`docs/adr/`](docs/adr/); the full design is in [`docs/architecture.md`](docs/architecture.md).
 
@@ -97,6 +100,15 @@ docker compose --profile ollama up -d
 ```
 
 Then open <http://localhost:8080/panel/>:
+
+**Live, with a lecture playing in your browser** (needs OpenAI; about US$ 0.27 per hour of audio for the transcription):
+
+1. Open the lecture video in a Chrome or Edge tab, at its start.
+2. In the panel, open "Or listen to a lecture as it plays": give a title, the video URL (for the citation links), and optionally a topic and the technical terms of the lecture. Keep "a browser tab" and press "Start listening".
+3. In the share dialog, pick the video's tab, keep "Also share tab audio" on, and play the video.
+4. Press "Open the floating panel" and place it beside the video. The panel shows what it heard; ask questions as the lecture goes on. "Stop" ends the lecture.
+
+**Replayed from the captions**, with no transcription cost:
 
 1. Under "Or start a replay", pick [`datasets/lectures/mit-15773-sp24-lec06-embeddings.vtt`](datasets/lectures/) at speed 1 and press "Start replay"; at the same moment, start the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/). A higher speed (20, for example) shows summaries sooner, without the video.
 2. Press "Open the floating panel" and place it beside the video (Chrome or Edge).

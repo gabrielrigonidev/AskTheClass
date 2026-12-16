@@ -148,11 +148,12 @@ Turns a `.vtt` file into a stream of segments at the pace of the real lecture.
 
 Turns pieces of live audio into segments, as a second source next to the simulator (ADR 0012).
 
-- `AudioController`: `POST /lectures/{id}/audio` receives one piece (WAV, 16 kHz mono, about 15 seconds) and its `offsetMs` from the start of the capture. It answers when the piece is transcribed and ingested, with the segments it created; the panel sends the next piece only then, so pieces of a lecture arrive in order.
-- `PieceTranscriber`: calls Spring AI's `TranscriptionModel` (OpenAI `gpt-transcribe`) with the lecture's language and a prompt made of the glossary and the end of the previous piece's text (`asktheclass.transcription.previous-text-chars`), so technical terms are spelled consistently. `gpt-transcribe` returns text without timestamps, so each piece becomes one segment, from `offsetMs` to `offsetMs` plus its duration.
-- The segments go through `SegmentIngestionService.ingest(lectureId, EXTERNAL, segment)`: the first one starts a `CREATED` lecture, a piece behind the clock is rejected with `409`, and a replayed lecture answers `409`. No transaction is open while the model is called.
+- `AudioController`: `POST /lectures/{id}/audio` receives one piece (multipart `audio`, up to `max-piece-seconds`) and its `offsetMs` from the start of the capture. It answers once the piece is transcribed and ingested, with the piece's `startMs`, `endMs`, `text` and `transcriptionMs`; the panel sends the next piece only then, so pieces of a lecture arrive in order.
+- `AudioPiece`: the piece and its duration, read from the file itself: Opus in Ogg (`OggOpusAudio`, from the granule position of the last page), as the panel sends it, or 16-bit PCM WAV (`WavAudio`, from the header). Anything else answers `400`.
+- `AudioPieceService`: rejects with `409`, before paying for the transcription, a piece for a replayed or finished lecture and a piece that starts before the lecture clock (pieces do not overlap, so such a piece was sent already). Then it transcribes the piece, with no transaction open, and ingests its text as one segment, from `offsetMs` to `offsetMs` plus the duration, through `startIfCreated` and `SegmentIngestionService.ingest(lectureId, EXTERNAL, segment)`, which check the feed and the status again under the lecture lock.
+- `PieceTranscriber`: calls Spring AI's `TranscriptionModel` (OpenAI `gpt-transcribe`) with the configured language (`asktheclass.transcription.language`) and a prompt made of the lecture's glossary and the end of the text said before the piece (`previous-text-chars`), so technical terms are spelled consistently. It sets the model on every request: Spring AI replaces the configured model with its own default when request options leave it out. A model failure answers `502`, and the panel sends the piece again once.
 - The audio is never stored. A piece the model returns empty creates no segment and does not move the clock.
-- With no transcription model configured (the `local` and `test` profiles, unless a test provides a stub), the endpoint answers `503`.
+- With no transcription model configured (the `local` profile), the endpoint answers `503`.
 
 ### ingestion
 
@@ -254,7 +255,7 @@ Nine endpoints cover the MVP; milestone 7 adds a tenth. Errors follow Problem De
 | GET | `/lectures/{id}` | lecture | Status and current position of the lecture |
 | POST | `/lectures/{id}/simulate?speed=10` | simulator | Starts the replay of a `.vtt` uploaded as multipart (field `file`); answers `202 Accepted` |
 | POST | `/lectures/{id}/segments` | ingestion | Receives an external segment; the first one starts a `CREATED` lecture with the `EXTERNAL` feed; a replayed lecture answers `409` |
-| POST | `/lectures/{id}/audio` | transcription | Milestone 7: receives a piece of audio (multipart: `audio` as WAV, `offsetMs`), transcribes it and ingests its segments with the `EXTERNAL` feed; answers with the segments, or `503` with no transcription model |
+| POST | `/lectures/{id}/audio` | transcription | Milestone 7: receives a piece of audio (multipart: `audio` as Opus in Ogg or WAV, `offsetMs`), transcribes it and ingests its text as one segment with the `EXTERNAL` feed; answers with the piece's times and text, `409` for a piece behind the clock or a replayed lecture, `502` when the model fails, `503` with no transcription model |
 | POST | `/lectures/{id}/finish` | ingestion | Closes the open chunk and finishes a lecture fed through the segments API; a replayed lecture finishes on its own and answers `409` |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries (`summary` events, `id` = block index): those already written, then each new one; used by the floating panel |
@@ -276,12 +277,12 @@ The running application describes this API in OpenAPI 3.1 at `/v3/api-docs` and 
 The MVP's only frontend (ADR 0008), added in milestone 6: a static page served by the application at `/panel/`, written in HTML, CSS and plain JavaScript, with no framework and no build step.
 
 - The page opens an always-on-top window with the Document Picture-in-Picture API (Chrome and Edge), so the panel stays beside the video whatever app plays it. Other browsers get the same panel in a normal small window.
-- Files in `src/main/resources/static/panel/` (`index.html`, `panel.css`, `panel.js`), served at `/panel/` (`/panel` redirects, because the page loads its files by relative path).
+- Files in `src/main/resources/static/panel/` (`index.html`, `panel.css`, `panel.js`; from milestone 7, `live-audio.js` and the audio worklet `piece-recorder.js`), served at `/panel/` (`/panel` redirects, because the page loads its files by relative path).
 - The page follows a lecture by id (`?lecture=` in the URL) or starts a replay of an uploaded `.vtt` at a chosen speed. "Open the floating panel" moves the panel element into the Picture-in-Picture window, so the same scripts keep running; elsewhere it opens `?popup=1` in a small window.
 - It shows the lecture clock (`GET /lectures/{id}`, read every second), a field to ask a question (`POST /lectures/{id}/questions`, with a student id kept in `localStorage`) and the answers, newest first, streamed from `GET /questions/{id}/stream`. When the citations arrive, `[C1]` markers become links to the moment in the video; invented ids are dropped. A summaries tab lists the block summaries from `GET /lectures/{id}/summaries/stream`, with a count of the new ones.
 - Text from the server or the model is inserted with `textContent`, never as HTML, and only `http` or `https` links are followed.
 - It uses only the public API; the summary stream is the one endpoint added for it.
-- From milestone 7, a third way to start: "Listen to a tab". The student gives the title, the video URL, an optional topic and glossary, and picks the tab playing the lecture. An `AudioWorklet` cuts its audio into pieces of about 15 seconds at a pause between 10 and 20 seconds, skips the silent ones and posts them one at a time to `POST /lectures/{id}/audio`; "Stop" calls `POST /lectures/{id}/finish`. The panel shows that it is listening and how far behind the transcription is.
+- From milestone 7, a third way to start: "Listen to a lecture as it plays". The student gives the title, the video URL, an optional topic and glossary (terms separated by commas), chooses a browser tab or the microphone, and picks the tab playing the lecture in the browser's share dialog. An `AudioWorklet` (`piece-recorder.js`) turns the audio into 16 kHz mono; `live-audio.js` cuts it into pieces at the first pause after 10 seconds, or at the quietest moment by 20 seconds, skips the pieces with less than half a second of speech, encodes each one as Opus in Ogg and posts them one at a time to `POST /lectures/{id}/audio`, retrying once after a network or server error. The panel shows how much it has heard, how many pieces wait and the last text transcribed. "Stop", or the browser's "Stop sharing", sends the last piece and calls `POST /lectures/{id}/finish` once the lecture has started.
 
 ## Main flows and events
 
@@ -313,7 +314,7 @@ The same flows in text:
 
 1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file, or when a delivery fails: `SegmentIngestionService.finish` (closes the open chunk) → `LectureService.finish` → `LectureFinished`, in one transaction.
 2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` (the model may reply `NOT_COVERED`) → `token` events over SSE → answer, citations and token counts stored in `question` → `citations` and `done` events.
-3. Live audio (milestone 7): the panel → `POST /lectures/{id}/audio` with a piece and its offset → `PieceTranscriber` (`TranscriptionModel`, prompt with the glossary and the previous text) → segments shifted by the offset → `SegmentIngestionService.ingest` with the `EXTERNAL` feed → the ingestion flow above, unchanged. "Stop" → `POST /lectures/{id}/finish`.
+3. Live audio (milestone 7): the panel → `POST /lectures/{id}/audio` with a piece and its offset → `PieceTranscriber` (`TranscriptionModel`, prompt with the glossary and the previous text) → one segment from the offset to the offset plus the piece's duration → `SegmentIngestionService.ingest` with the `EXTERNAL` feed → the ingestion flow above, unchanged. "Stop" → the last piece, then `POST /lectures/{id}/finish`.
 
 | Event | Published by | Consumed by |
 | --- | --- | --- |
@@ -358,7 +359,10 @@ asktheclass:
   simulator:
     default-speed: 1.0
   transcription:                 # milestone 7
+    model: gpt-transcribe
+    language: en                 # blank lets the model detect it
     previous-text-chars: 200     # end of the previous piece's text, sent in the transcription prompt with the glossary
+    max-piece-seconds: 30
 ```
 
 Set a monthly spending limit in the OpenAI dashboard before the first real call.
@@ -397,7 +401,7 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 - `RetrievalEvaluationTest` runs again on the transcribed lecture (the same questions and answer spans), so `docs/eval-results.md` shows what transcription errors cost retrieval and answers.
 - The same test, with the topic in the answer prompt and without it: the topic only enters the answer prompt if the questions asked before their answer stay "not covered yet".
 
-Automated tests use a stub `TranscriptionModel`: posting pieces creates segments shifted by their offsets, a piece behind the clock answers `409`, an empty transcription creates nothing, and the glossary and previous text reach the transcription prompt.
+Automated tests use a stub `TranscriptionModel`: posting pieces creates segments at their offsets, a piece sent twice or for a replayed or finished lecture answers `409` without calling the model, an empty transcription creates nothing, a model failure answers `502` and the piece can be sent again, and the model, the language, the glossary and the previous text reach the transcription request. An Ogg file encoded by the panel in Edge (`src/test/resources/audio/tone-1s.ogg`) checks that the backend reads the duration the browser writes.
 
 ## Implementation roadmap
 
@@ -450,7 +454,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [x] Transcription model: OpenAI `gpt-transcribe`, US$ 0.0045 per minute, allowed in the OpenAI project. It returns text without timestamps (`verbose_json` is refused), so each audio piece is one segment. On a 16-second synthesized piece it took 1.1 to 1.6 seconds, followed the glossary's spelling, and returned empty text for silence (ADR 0012). `whisper-1` and the `gpt-4o-*-transcribe` models shut down on 2027-02-26.
 - [ ] Glossary as `keywords`: `gpt-transcribe` has a `keywords` parameter that Spring AI 2.1 does not expose, so the glossary goes in the prompt. Send `keywords` through the OpenAI SDK only if the transcription evaluation shows glossary terms still misspelled.
 - [ ] Topic in the answer prompt: adopt it only if the evaluation shows questions asked before their answer stay "not covered yet" with it (ADR 0012).
-- [ ] Transcription slower than real time: unlikely, since a 16-second piece took 1.1 to 1.6 seconds; if the backlog keeps growing on a real lecture, drop pieces or tell the student.
+- [ ] Transcription slower than real time: unlikely with Opus pieces, which took 0.9 to 3.1 seconds on a slow connection where WAV pieces took 13 to more than 20 (ADR 0012); if the backlog keeps growing on a real lecture, drop pieces or tell the student.
 - [ ] Global and time-based questions ("what have we covered so far?", "what did the professor say at the end?") do poorly with top-k chunks: in the milestone 4 smoke test, the second one cited 01:04:56 for a lecture that ended at 01:17:35. Consider sending the closed block summaries, or the last spans, as extra context.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
