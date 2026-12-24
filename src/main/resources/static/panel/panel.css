@@ -1,31 +1,27 @@
+/* Dark glass theme: translucent cards on a near-black background, a teal accent and pill controls. */
+
 :root {
-	color-scheme: light dark;
-	--bg: #ffffff;
-	--surface: #f4f5f7;
-	--text: #1d1f23;
-	--muted: #5d6470;
-	--border: #d9dce1;
-	--accent: #2457c5;
-	--accent-text: #ffffff;
-	--warn: #8a5a00;
-	--error: #b3261e;
-	font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	color-scheme: dark;
+	--bg: #0b0d10;
+	--glass: rgba(24, 27, 32, 0.78);
+	--glass-strong: rgba(33, 37, 44, 0.95);
+	--surface: rgba(255, 255, 255, 0.05);
+	--surface-hover: rgba(255, 255, 255, 0.09);
+	--line: rgba(255, 255, 255, 0.09);
+	--text: #eef0f3;
+	--muted: #9aa1ad;
+	--accent: #2dd4bf;
+	--accent-text: #032420;
+	--accent-soft: rgba(45, 212, 191, 0.12);
+	--accent-line: rgba(45, 212, 191, 0.35);
+	--warn: #f5c451;
+	--error: #ff6b6b;
+	--error-line: rgba(255, 107, 107, 0.4);
+	--shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+	--mono: "Cascadia Mono", ui-monospace, Consolas, monospace;
+	font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
 	font-size: 15px;
 	line-height: 1.45;
-}
-
-@media (prefers-color-scheme: dark) {
-	:root {
-		--bg: #16181c;
-		--surface: #202329;
-		--text: #e8eaed;
-		--muted: #a0a6b0;
-		--border: #363a42;
-		--accent: #7aa2f7;
-		--accent-text: #0f1115;
-		--warn: #e0b45c;
-		--error: #f28b82;
-	}
 }
 
 * {
@@ -37,10 +33,19 @@
 	display: none !important;
 }
 
+html {
+	scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
 body {
 	margin: 0;
-	background: var(--bg);
+	min-height: 100vh;
 	color: var(--text);
+	background:
+		radial-gradient(ellipse at 15% 0%, rgba(45, 212, 191, 0.10) 0%, transparent 50%),
+		radial-gradient(ellipse at 100% 100%, rgba(80, 90, 140, 0.16) 0%, transparent 55%),
+		var(--bg);
+	background-attachment: fixed;
 }
 
 h1, h2, h3 {
@@ -55,35 +60,61 @@ a {
 	color: var(--accent);
 }
 
+/* Buttons: accent pills; secondary ones are outlined. */
+
 button {
 	font: inherit;
-	padding: 0.4rem 0.9rem;
+	font-weight: 600;
+	padding: 0.45rem 1rem;
 	border: 1px solid var(--accent);
-	border-radius: 6px;
+	border-radius: 999px;
 	background: var(--accent);
 	color: var(--accent-text);
 	cursor: pointer;
+	transition: filter 0.15s, background 0.15s;
+}
+
+button:hover:not(:disabled) {
+	filter: brightness(1.08);
 }
 
 button.secondary {
-	background: transparent;
-	color: var(--accent);
-	padding: 0.15rem 0.6rem;
+	background: var(--surface);
+	border-color: var(--line);
+	color: var(--text);
+	padding: 0.2rem 0.75rem;
 	font-size: 0.85rem;
 }
 
+button.secondary:hover:not(:disabled) {
+	background: var(--surface-hover);
+}
+
 button:disabled {
-	opacity: 0.5;
+	opacity: 0.45;
 	cursor: default;
 }
 
 input, textarea {
 	font: inherit;
-	padding: 0.4rem 0.5rem;
-	border: 1px solid var(--border);
-	border-radius: 6px;
-	background: var(--bg);
+	padding: 0.5rem 0.7rem;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--surface);
 	color: var(--text);
+}
+
+input::placeholder, textarea::placeholder {
+	color: rgba(154, 161, 173, 0.7);
+}
+
+input:focus, textarea:focus {
+	border-color: var(--accent-line);
+	outline: none;
+}
+
+input[type="radio"] {
+	accent-color: var(--accent);
 }
 
 :focus-visible {
@@ -100,14 +131,49 @@ input, textarea {
 	white-space: nowrap;
 }
 
+/* The page: setting up a lecture. */
+
 .page {
 	max-width: 46rem;
 	margin: 0 auto;
 	padding: 1.5rem 1rem 3rem;
 }
 
+.intro h1 {
+	display: flex;
+	align-items: center;
+	gap: 0.55rem;
+	font-size: 1.6rem;
+	margin: 0.5rem 0;
+}
+
+.mark {
+	display: inline-grid;
+	place-items: center;
+	width: 1.6rem;
+	height: 1.6rem;
+	border-radius: 0.5rem;
+	background: var(--accent);
+	color: var(--accent-text);
+	font-size: 0.95rem;
+	font-weight: 800;
+}
+
 .intro p, .hint, .empty {
 	color: var(--muted);
+}
+
+.setup {
+	margin-top: 1.2rem;
+	padding: 1rem 1.2rem;
+	border: 1px solid var(--line);
+	border-radius: 20px;
+	background: var(--glass);
+	backdrop-filter: blur(20px);
+}
+
+.setup h2 {
+	margin: 0.2rem 0 0;
 }
 
 .row {
@@ -119,18 +185,24 @@ input, textarea {
 
 .row input:not([type="radio"]) {
 	flex: 1 1 20rem;
-	font-family: ui-monospace, monospace;
+	font-family: var(--mono);
 }
 
 .stack {
 	display: grid;
-	gap: 0.6rem;
+	gap: 0.7rem;
 	margin: 0.8rem 0;
 }
 
 .stack label {
 	display: grid;
-	gap: 0.2rem;
+	gap: 0.25rem;
+	font-size: 0.92rem;
+}
+
+.field-hint {
+	color: var(--muted);
+	font-size: 0.82rem;
 }
 
 fieldset {
@@ -141,13 +213,15 @@ fieldset {
 
 fieldset legend {
 	padding: 0;
-	margin-bottom: 0.2rem;
+	margin-bottom: 0.25rem;
+	font-size: 0.92rem;
 }
 
 .stack fieldset label {
 	display: inline-flex;
-	gap: 0.3rem;
+	gap: 0.35rem;
 	align-items: center;
+	margin-right: 0.8rem;
 }
 
 .next-step {
@@ -156,9 +230,10 @@ fieldset legend {
 	align-items: center;
 	gap: 0.6rem;
 	margin: 0.8rem 0;
-	padding: 0.6rem 0.8rem;
-	border: 1px solid var(--accent);
-	border-radius: 8px;
+	padding: 0.7rem 0.9rem;
+	border: 1px solid var(--accent-line);
+	border-radius: 16px;
+	background: var(--accent-soft);
 }
 
 .next-step p {
@@ -173,23 +248,30 @@ fieldset legend {
 details summary {
 	cursor: pointer;
 	margin: 1rem 0 0.4rem;
+	color: var(--muted);
+}
+
+details summary:hover, details[open] summary {
+	color: var(--text);
 }
 
 .error {
 	color: var(--error);
 }
 
-/* The panel: the same element on the page, in the floating window and in the popup. */
+/* The panel: the same element on the page, in the floating window and in the popup. Its cards
+   stack like separate windows. */
 
 .panel {
 	display: flex;
 	flex-direction: column;
 	gap: 0.6rem;
 	margin-top: 1.5rem;
-	padding: 0.8rem;
-	border: 1px solid var(--border);
-	border-radius: 10px;
-	background: var(--bg);
+	padding: 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 22px;
+	background: rgba(10, 11, 14, 0.55);
+	box-shadow: var(--shadow);
 	height: 40rem;
 }
 
@@ -197,6 +279,8 @@ details summary {
 	margin: 0;
 	border: none;
 	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
 	height: 100vh;
 }
 
@@ -213,10 +297,17 @@ details summary {
 	margin: 0;
 }
 
+/* Control bar: lecture title, status and clock. */
+
 .clock {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: 0.55rem;
+	padding: 0.45rem 0.9rem;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--glass);
+	backdrop-filter: blur(20px);
 }
 
 .clock .title {
@@ -229,22 +320,36 @@ details summary {
 
 .clock .time {
 	font-variant-numeric: tabular-nums;
-	font-family: ui-monospace, monospace;
-	font-size: 1.1rem;
+	font-family: var(--mono);
+	font-size: 1.05rem;
+	letter-spacing: 0.02em;
 }
 
 .badge {
-	font-size: 0.75rem;
-	padding: 0.1rem 0.45rem;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	font-size: 0.72rem;
+	font-weight: 600;
+	padding: 0.12rem 0.5rem;
 	border-radius: 999px;
 	background: var(--surface);
 	color: var(--muted);
-	text-transform: lowercase;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
 }
 
 .badge.live {
-	background: var(--error);
-	color: #ffffff;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.badge.live::before {
+	content: "";
+	width: 0.4rem;
+	height: 0.4rem;
+	border-radius: 50%;
+	background: var(--accent);
 }
 
 /* Shown while the page listens to the lecture. */
@@ -252,40 +357,45 @@ details summary {
 .listening {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	padding: 0.3rem 0.5rem;
-	border-radius: 6px;
-	background: var(--surface);
+	gap: 0.6rem;
+	padding: 0.35rem 0.4rem 0.35rem 0.9rem;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--glass);
+	backdrop-filter: blur(20px);
 	font-size: 0.85rem;
 }
 
 .listening-dot {
-	width: 0.6rem;
-	height: 0.6rem;
+	width: 0.55rem;
+	height: 0.55rem;
 	border-radius: 50%;
-	background: var(--error);
+	background: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-soft);
 	animation: pulse 1.5s ease-in-out infinite;
 }
 
 .listening.stopping .listening-dot {
 	animation: none;
 	background: var(--muted);
+	box-shadow: none;
 }
 
+/* A small waveform of the last sound levels. */
 .level {
-	width: 3rem;
-	height: 0.4rem;
-	border-radius: 999px;
-	background: var(--border);
-	overflow: hidden;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 1.2rem;
 }
 
-.level-fill {
-	display: block;
+.level i {
+	width: 3px;
 	height: 100%;
-	width: 0;
+	border-radius: 2px;
 	background: var(--accent);
-	transition: width 0.1s linear;
+	transform: scaleY(0.12);
+	transition: transform 0.1s linear;
 }
 
 .listening.stopping .level {
@@ -294,6 +404,10 @@ details summary {
 
 .listening-warning {
 	margin: 0;
+	padding: 0.45rem 0.8rem;
+	border: 1px solid rgba(245, 196, 81, 0.35);
+	border-radius: 14px;
+	background: rgba(245, 196, 81, 0.08);
 	color: var(--warn);
 	font-size: 0.85rem;
 }
@@ -302,10 +416,18 @@ details summary {
 	flex: 1;
 	color: var(--muted);
 	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#stop-listening {
+	color: var(--error);
+	border-color: var(--error-line);
 }
 
 .heard {
-	margin: 0;
+	margin: 0 0.4rem;
 	color: var(--muted);
 	font-size: 0.85rem;
 	font-style: italic;
@@ -318,11 +440,13 @@ details summary {
 .heard::before {
 	content: "Heard: ";
 	font-style: normal;
+	font-weight: 600;
+	color: var(--text);
 }
 
 @keyframes pulse {
 	50% {
-		opacity: 0.3;
+		opacity: 0.35;
 	}
 }
 
@@ -331,44 +455,70 @@ details summary {
 		animation: none;
 	}
 
-	.level-fill {
+	.level i {
 		transition: none;
 	}
 }
 
+/* The question field: a pill with its button inside. */
+
 .ask {
 	display: flex;
+	align-items: center;
 	gap: 0.5rem;
+	padding: 0.3rem 0.3rem 0.3rem 0.4rem;
+	border: 1px solid var(--line);
+	border-radius: 22px;
+	background: var(--glass);
+	backdrop-filter: blur(20px);
+}
+
+.ask:focus-within {
+	border-color: var(--accent-line);
 }
 
 .ask textarea {
 	flex: 1;
-	resize: vertical;
-	min-height: 2.6rem;
+	resize: none;
+	min-height: 2.5rem;
+	border: none;
+	background: transparent;
 }
+
+.ask textarea:focus-visible {
+	outline: none;
+}
+
+/* Tabs as pills. */
 
 .tabs {
 	display: flex;
 	gap: 0.3rem;
-	border-bottom: 1px solid var(--border);
 }
 
 .tabs button {
 	background: none;
-	border: none;
-	border-bottom: 2px solid transparent;
-	border-radius: 0;
+	border: 1px solid transparent;
 	color: var(--muted);
-	padding: 0.3rem 0.6rem;
+	font-weight: 500;
+	padding: 0.3rem 0.8rem;
+	font-size: 0.88rem;
+}
+
+.tabs button:hover:not([aria-selected="true"]) {
+	color: var(--text);
+	filter: none;
 }
 
 .tabs button[aria-selected="true"] {
+	background: var(--surface-hover);
+	border-color: var(--line);
 	color: var(--text);
-	border-bottom-color: var(--accent);
 }
 
 .count {
-	font-size: 0.75rem;
+	font-size: 0.72rem;
+	font-weight: 700;
 	padding: 0 0.4rem;
 	border-radius: 999px;
 	background: var(--accent);
@@ -379,6 +529,7 @@ details summary {
 	flex: 1;
 	overflow-y: auto;
 	min-height: 0;
+	padding: 0.1rem;
 }
 
 .answers, .summaries {
@@ -389,10 +540,18 @@ details summary {
 	gap: 0.8rem;
 }
 
+/* An answer: a teal-tinted card. */
+
 .answer, .summary {
-	padding: 0.6rem 0.7rem;
-	border-radius: 8px;
-	background: var(--surface);
+	padding: 0.75rem 0.9rem;
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	background: var(--glass);
+}
+
+.answer {
+	background: var(--accent-soft);
+	border-color: var(--accent-line);
 }
 
 .answer p {
@@ -404,10 +563,18 @@ details summary {
 }
 
 .asked-at, .summary-range {
-	font-family: ui-monospace, monospace;
-	font-size: 0.8rem;
+	font-family: var(--mono);
+	font-size: 0.78rem;
 	font-weight: 400;
 	color: var(--muted);
+}
+
+.answer .asked-at {
+	color: var(--accent);
+}
+
+.answer-text {
+	line-height: 1.55;
 }
 
 .answer-text:empty::before {
@@ -424,48 +591,67 @@ details summary {
 	display: none;
 }
 
+/* A citation: a chip that shows what was said there. */
+
 .cite {
-	font-family: ui-monospace, monospace;
-	font-size: 0.8rem;
+	font-family: var(--mono);
+	font-size: 0.76rem;
+	font-weight: 600;
 	white-space: nowrap;
-	padding: 0 0.25rem;
-	border: none;
-	border-radius: 4px;
-	background: none;
+	padding: 0.05rem 0.5rem;
+	border: 1px solid var(--accent);
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--accent-text);
+	vertical-align: 0.05em;
+}
+
+.cite[aria-expanded="true"] {
+	background: transparent;
 	color: var(--accent);
 }
 
-.cite:hover, .cite[aria-expanded="true"] {
-	background: var(--bg);
-}
-
-/* What a citation quotes, under its answer. */
+/* What a citation quotes: a card laid over the bottom of its answer, like a second window. */
 
 .quote {
-	margin-top: 0.4rem;
-	padding: 0.4rem 0.6rem;
-	border-left: 3px solid var(--accent);
-	background: var(--bg);
+	margin: 0.7rem -0.4rem -0.4rem;
+	padding: 0.65rem 0.8rem;
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	background: var(--glass-strong);
+	box-shadow: var(--shadow);
 	font-size: 0.88rem;
 }
 
 .quote p, .quote blockquote {
-	margin: 0 0 0.3rem;
+	margin: 0 0 0.35rem;
 }
 
 .quote-time {
-	font-family: ui-monospace, monospace;
-	font-size: 0.8rem;
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
 	color: var(--muted);
+	text-transform: uppercase;
 }
 
 .quote-text {
 	max-height: 9.5em;
 	overflow-y: auto;
+	font-style: italic;
+	color: #d7dbe2;
+	line-height: 1.5;
 }
 
 .quote-link {
-	font-size: 0.85rem;
+	font-size: 0.82rem;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.quote-link:hover {
+	text-decoration: underline;
 }
 
 /* The transcript so far, one paragraph per 20 seconds or so. */
@@ -473,22 +659,28 @@ details summary {
 .transcript {
 	list-style: none;
 	margin: 0;
-	padding: 0;
+	padding: 0 0.3rem;
 	display: grid;
-	gap: 0.6rem;
+	gap: 0.7rem;
+	line-height: 1.55;
 }
 
 .transcript-time {
-	font-family: ui-monospace, monospace;
-	font-size: 0.8rem;
-	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 0.78rem;
+	color: var(--accent);
 }
 
 .summary-range {
-	margin: 0 0 0.3rem;
+	margin: 0 0 0.35rem;
 }
 
 .summary-points {
 	margin: 0;
 	padding-left: 1.1rem;
+	line-height: 1.5;
+}
+
+.summary-points li + li {
+	margin-top: 0.25rem;
 }

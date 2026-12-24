@@ -12,7 +12,7 @@
 <body>
 <main class="page">
 	<header class="intro">
-		<h1>AskTheClass</h1>
+		<h1><span class="mark" aria-hidden="true">A</span>AskTheClass</h1>
 		<p>Ask about a lecture while it plays. Answers use only what the lecturer has said so far and link to the minute it was said.</p>
 	</header>
 
@@ -22,11 +22,13 @@
 			<p class="hint">Open the lecture video in another tab, at its start. The panel listens to that tab, transcribes what is said and never stores the audio.
 				<button id="mit-example" type="button" class="secondary">Fill in the MIT example</button></p>
 			<label>Title <input name="title" required maxlength="200" placeholder="Deep Learning for Natural Language: Embeddings"></label>
-			<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"></label>
 			<label>Topic, optional <textarea name="topic" rows="2" maxlength="500"
 					placeholder="Word embeddings: how word2vec and GloVe learn vectors that capture meaning"></textarea></label>
 			<label>Glossary, optional: technical terms, separated by commas
 				<input name="glossary" maxlength="2000" placeholder="word2vec, GloVe, Keras, softmax"></label>
+			<label>Link to the video, optional
+				<small class="field-hint">Only for the citations: each one opens the video at the minute it cites. The panel listens to the tab, not to this link.</small>
+				<input name="sourceUrl" type="url" maxlength="2000" placeholder="https://www.youtube.com/watch?v=…"></label>
 			<fieldset class="row">
 				<legend>Listen to</legend>
 				<label><input type="radio" name="source" value="tab" checked> a browser tab</label>
@@ -44,7 +46,7 @@
 			<summary>Or replay a lecture from its captions</summary>
 			<form id="replay-form" class="stack">
 				<label>Title <input name="title" required maxlength="200" value="Deep Learning for Natural Language: Embeddings"></label>
-				<label>Video URL, for the citation links <input name="sourceUrl" type="url" maxlength="2000"
+				<label>Link to the video, optional, for the citations <input name="sourceUrl" type="url" maxlength="2000"
 						value="https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/"></label>
 				<label>Captions (.vtt) <input name="file" type="file" accept=".vtt,text/vtt" required></label>
 				<label>Speed <input name="speed" type="number" min="0.1" max="1000" step="0.1" value="1"></label>
@@ -80,7 +82,7 @@
 
 			<div id="listening" class="listening" hidden>
 				<span class="listening-dot" aria-hidden="true"></span>
-				<span class="level" title="Sound level"><span id="level-fill" class="level-fill"></span></span>
+				<span id="level" class="level" title="Sound level" aria-hidden="true"></span>
 				<span id="listening-status" class="listening-status" role="status">Listening</span>
 				<button id="stop-listening" type="button" class="secondary">Stop</button>
 			</div>

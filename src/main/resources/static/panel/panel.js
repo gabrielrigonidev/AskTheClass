@@ -457,11 +457,18 @@ function restoreListenForm() {
 	}
 }
 
-/** Level meter: -60 dBFS (empty) to 0 dBFS (full). */
+const LEVEL_BARS = 16;
+const levels = new Array(LEVEL_BARS).fill(0);
+$("level").append(...levels.map(() => document.createElement("i")));
+
+/** A small waveform of the last sound levels, each from -60 dBFS (flat) to 0 dBFS (full height). */
 function showLevel(rms) {
 	const db = 20 * Math.log10(Math.max(rms, 1e-6));
-	const percent = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
-	$("level-fill").style.width = `${percent.toFixed(0)}%`;
+	levels.push(Math.max(0, Math.min(1, (db + 60) / 60)));
+	levels.shift();
+	[...$("level").children].forEach((bar, index) => {
+		bar.style.transform = `scaleY(${Math.max(0.12, levels[index]).toFixed(2)})`;
+	});
 }
 
 /** What to do next once the capture runs: open the floating panel if it is not open, then play. */
