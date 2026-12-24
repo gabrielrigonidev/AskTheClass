@@ -104,9 +104,9 @@ Then open <http://localhost:8080/panel/>:
 **Live, with a lecture playing in your browser** (needs OpenAI; about US$ 0.27 per hour of audio for the transcription):
 
 1. Open the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/) in a Chrome or Edge tab, at its start.
-2. In the panel, press "Fill in the MIT example" (or give your lecture's title, video URL and, optionally, its topic and technical terms), keep "a browser tab" and press "Start listening".
+2. In the panel, press "Fill in the MIT example" (or give your lecture's title and, optionally, its topic, its technical terms and the video's link, which the citations use to open the video at their minute), keep "a browser tab" and press "Start listening".
 3. In the share dialog, pick the video's tab and keep "Also share tab audio" on. The floating panel opens; if the browser asks for a click first, press "Open the floating panel".
-4. Play the video at normal speed: the minutes in the answers count the audio heard, so a pause or a jump shifts them. The level meter shows the sound arriving, and the Transcript tab shows what was heard. Ask questions as the lecture goes on; "Stop" ends the lecture.
+4. Play the video at normal speed: the minutes in the answers count the audio heard, so a pause or a jump shifts them. Ads playing in the tab are heard too: they shift the minutes the same way and add their text to the transcript, so prefer a video without ads. The level meter shows the sound arriving, and the Transcript tab shows what was heard. Ask questions as the lecture goes on; "Stop" ends the lecture.
 
 **Replayed from the captions**, with no transcription cost:
 
