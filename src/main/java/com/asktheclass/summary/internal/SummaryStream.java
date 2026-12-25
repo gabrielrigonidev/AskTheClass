@@ -1,17 +1,14 @@
 package com.asktheclass.summary.internal;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
 import com.asktheclass.lecture.LectureService;
 import com.asktheclass.shared.LectureId;
+import com.asktheclass.shared.LiveStreams;
 import com.asktheclass.summary.BlockSummarized;
 import com.asktheclass.summary.BlockSummary;
 import com.asktheclass.summary.SummaryService;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Sinks;
 
 /**
  * Streams a lecture's summaries to the floating panel: those already stored, then each new
@@ -20,8 +17,7 @@ import reactor.core.publisher.Sinks;
 @Component
 class SummaryStream {
 
-	/** One sink per lecture with open streams; removed when its last stream closes. */
-	private final Map<LectureId, Sinks.Many<BlockSummary>> live = new ConcurrentHashMap<>();
+	private final LiveStreams<BlockSummary> live = new LiveStreams<>();
 
 	private final LectureService lectures;
 
@@ -39,23 +35,14 @@ class SummaryStream {
 	 */
 	Flux<BlockSummary> stream(LectureId lectureId) {
 		lectures.get(lectureId);
-		Flux<BlockSummary> next = live
-			.computeIfAbsent(lectureId, id -> Sinks.many().multicast().directBestEffort())
-			.asFlux();
 		Flux<BlockSummary> stored = Flux.defer(() -> Flux.fromIterable(summaries.list(lectureId)));
-		return Flux.merge(next, stored)
-			.distinct(BlockSummary::blockIndex)
-			.doFinally(signal -> live.computeIfPresent(lectureId,
-					(id, sink) -> sink.currentSubscriberCount() == 0 ? null : sink));
+		return Flux.merge(live.next(lectureId), stored).distinct(BlockSummary::blockIndex);
 	}
 
 	/** Runs after the summary is committed, in the thread that wrote it. */
 	@TransactionalEventListener
 	void on(BlockSummarized summarized) {
-		Sinks.Many<BlockSummary> sink = live.get(summarized.lectureId());
-		if (sink != null) {
-			sink.tryEmitNext(summarized.summary());
-		}
+		live.emit(summarized.lectureId(), summarized.summary());
 	}
 
 }
