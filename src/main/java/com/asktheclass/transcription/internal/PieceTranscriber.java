@@ -13,7 +13,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
 
 /**
- * Sends one WAV piece to the transcription model.
+ * Sends one audio piece, Ogg Opus or WAV, to the transcription model.
  * <p>
  * The model is set on every request: Spring AI replaces the configured model with its own
  * default when request options leave it out.

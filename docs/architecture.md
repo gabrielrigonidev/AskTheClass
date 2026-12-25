@@ -213,11 +213,12 @@ Student questions and streamed answers.
 
 ### shared
 
-- Value types: `LectureId` and, from milestone 4, `StudentId` (records with validation). Positions are plain `long` milliseconds named `...Ms`; `Timestamps.format(ms)` renders them as `hh:mm:ss`.
+- Value types: `LectureId` (a record with validation). The student has no value type: the `X-Student-Id` header is a validated string (letters, digits, `.`, `_` and `-`, up to 64 characters). Positions are plain `long` milliseconds named `...Ms`; `Timestamps.format(ms)` renders them as `hh:mm:ss`.
 - `NotFoundException`, `ConflictException` and `InvalidInputException`: base classes for domain errors, rendered as Problem Details with 404, 409 and 400 by one `@RestControllerAdvice`.
 - `AskTheClassProperties`: `@ConfigurationProperties("asktheclass")`, validated at startup.
-- `AiConfiguration`: `ChatClient` beans with default options (model, low temperature) and a token-logging advisor.
-- `TokenCounter`: facade over JTokkit, used by the chunker and the cost metrics.
+- `SharedConfiguration`: turns on `AskTheClassProperties` and provides the `Clock` bean. There is no AI configuration class: `AnswerGenerator` and `BlockSummarizer` build their `ChatClient` from the `ChatClient.Builder` that Spring AI configures, and the model and its options come from `spring.ai.openai.chat.options` in `application.yml`.
+- `OpenApiConfiguration` describes the API for Swagger UI, and `PanelConfiguration` serves the panel at `/panel/` (`/panel` redirects there).
+- `TokenCounter`: facade over JTokkit, used by the chunker and to cap the recent speech that goes into the answer prompt.
 
 ## Data model and Flyway migrations
 
@@ -480,7 +481,7 @@ Official documentation of the project's libraries and the base reading for the L
 | pgvector | [Repository and documentation](https://github.com/pgvector/pgvector) | `vector` type and `<=>` cosine distance |
 | PostgreSQL full-text search | [Documentation](https://www.postgresql.org/docs/current/textsearch.html) | Hybrid search (open point) |
 | Flyway | [Repository](https://github.com/flyway/flyway) | Schema migrations |
-| JTokkit | [Repository](https://github.com/knuddelsgmbh/jtokkit) | Token counting in the chunker and cost metrics |
+| JTokkit | [Repository](https://github.com/knuddelsgmbh/jtokkit) | Token counting in the chunker and the answer prompt |
 | Testcontainers | [PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/) | Integration tests with the `pgvector/pgvector` image |
 | OpenAI API | [Embeddings guide](https://platform.openai.com/docs/guides/embeddings) · [Pricing](https://developers.openai.com/api/docs/pricing) | Chat and `text-embedding-3-small` |
 | Ollama | [Site](https://ollama.com) | Local models in the `local` profile |
