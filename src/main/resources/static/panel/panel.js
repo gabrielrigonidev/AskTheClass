@@ -10,6 +10,11 @@ const TRANSCRIPT_MS = 3000;
 // A transcript paragraph gathers what was said in about 20 seconds.
 const PARAGRAPH_MS = 20000;
 const NO_SOUND_MS = 20000;
+// A suggested question pops up for 20 seconds, at most once every 2 minutes.
+const POPUP_MS = 20000;
+const POPUP_GAP_MS = 120000;
+const POPUPS = "asktheclass.popups";
+const KINDS = { CLARIFY: "Clarify", DEEPER: "Go deeper", EXAMPLE: "Example", CONNECT: "Connect" };
 const SAVED_FORM = "asktheclass.listen";
 const MIT_EXAMPLE = {
 	title: "Deep Learning for Natural Language: Embeddings",
@@ -30,6 +35,12 @@ const state = {
 	summaryStream: null,
 	summaries: new Map(),
 	unseenSummaries: 0,
+	suggestionStream: null,
+	suggestions: new Map(),
+	unseenSuggestions: 0,
+	suggestionsOpenedAt: 0,
+	popupTimer: null,
+	lastPopupAt: 0,
 	listening: null,
 	status: null,
 	transcriptTimer: null,
@@ -100,16 +111,23 @@ function follow(lectureId) {
 	clearInterval(state.clockTimer);
 	clearInterval(state.transcriptTimer);
 	state.summaryStream?.close();
+	state.suggestionStream?.close();
 	state.lectureId = lectureId;
 	state.status = null;
 	state.summaries.clear();
+	state.suggestions.clear();
+	state.unseenSuggestions = 0;
 	state.transcriptAfterMs = 0;
 	state.paragraph = null;
 	$("summaries").replaceChildren();
+	$("suggestions").replaceChildren();
+	$("new-suggestions").hidden = true;
+	hidePopup();
 	$("answers").replaceChildren();
 	$("transcript").replaceChildren();
 	$("answers-empty").hidden = false;
 	$("summaries-empty").hidden = false;
+	$("suggestions-empty").hidden = false;
 	$("transcript-empty").hidden = false;
 	$("heard").hidden = true;
 	$("follow").open = false;
@@ -125,6 +143,7 @@ function follow(lectureId) {
 	refreshClock();
 	state.clockTimer = setInterval(refreshClock, CLOCK_MS);
 	followSummaries();
+	followSuggestions();
 	refreshTranscript();
 	state.transcriptTimer = setInterval(refreshTranscript, TRANSCRIPT_MS);
 	showListening();
@@ -132,7 +151,8 @@ function follow(lectureId) {
 
 // Questions and streamed answers
 
-async function ask(text) {
+/** Asks a question; `onDone` gets the answer status and the answer card once it is complete. */
+async function ask(text, onDone) {
 	showError($("ask-error"), "");
 	const response = await fetch(`/lectures/${state.lectureId}/questions`, {
 		method: "POST",
@@ -144,7 +164,7 @@ async function ask(text) {
 		return;
 	}
 	const { questionId, askedAtMs } = await response.json();
-	streamAnswer(addAnswer(text, askedAtMs), questionId);
+	streamAnswer(addAnswer(text, askedAtMs), questionId, onDone);
 }
 
 function addAnswer(text, askedAtMs) {
@@ -156,7 +176,7 @@ function addAnswer(text, askedAtMs) {
 	return item;
 }
 
-function streamAnswer(item, questionId) {
+function streamAnswer(item, questionId, onDone) {
 	const answer = item.querySelector(".answer-text");
 	let raw = "";
 	const events = new EventSource(`/questions/${questionId}/stream`);
@@ -180,6 +200,7 @@ function streamAnswer(item, questionId) {
 			FAILED: "The answer could not be generated. Try again.",
 		};
 		item.querySelector(".answer-status").textContent = notes[status] ?? "";
+		onDone?.(status, item);
 	});
 }
 
@@ -332,13 +353,193 @@ function addSummary(summary) {
 	}
 }
 
+// Suggested questions
+
+function followSuggestions() {
+	const events = new EventSource(`/lectures/${state.lectureId}/suggestions/stream`);
+	state.suggestionStream = events;
+	// The stored suggestions arrive as soon as the stream opens, also after a reconnect:
+	// only those that arrive later are new enough to pop up.
+	events.addEventListener("open", () => {
+		state.suggestionsOpenedAt = Date.now();
+	});
+	events.addEventListener("suggestion", (event) => addSuggestion(JSON.parse(event.data)));
+}
+
+function addSuggestion(suggestion) {
+	if (state.suggestions.has(suggestion.id)) {
+		return;
+	}
+	state.suggestions.set(suggestion.id, suggestion);
+	if (suggestion.feedback === "DISMISSED") {
+		return;
+	}
+	$("suggestions").prepend(suggestionCard(suggestion));
+	$("suggestions-empty").hidden = true;
+	const viewing = $("tab-suggestions").getAttribute("aria-selected") === "true";
+	if (!viewing) {
+		state.unseenSuggestions++;
+		$("new-suggestions").textContent = String(state.unseenSuggestions);
+		$("new-suggestions").hidden = false;
+	}
+	if (!viewing && Date.now() - state.suggestionsOpenedAt > 1500) {
+		popUp(suggestion);
+	}
+}
+
+/** A suggestion card; in the pop-up, its close button only closes the pop-up. */
+function suggestionCard(suggestion, popup = false) {
+	const item = $("suggestion-template").content.firstElementChild.cloneNode(true);
+	item.dataset.id = suggestion.id;
+	const time = item.querySelector(".suggestion-time");
+	time.textContent = `▶ ${suggestion.timestamp}`;
+	time.title = `Show what was said at ${suggestion.timestamp}`;
+	time.setAttribute("aria-expanded", "false");
+	const quoted = { source: "STORED", timestamp: suggestion.timestamp, endMs: suggestion.endMs, text: suggestion.quote,
+		link: suggestion.link };
+	time.addEventListener("click", () => toggleQuote(item, quoted, time));
+	item.querySelector(".suggestion-kind").textContent = KINDS[suggestion.kind] ?? "";
+	item.querySelector(".suggestion-text").textContent = suggestion.text;
+	item.querySelector(".ask-it").addEventListener("click", () => askSuggestion(suggestion, item));
+	const copy = item.querySelector(".copy-it");
+	copy.addEventListener("click", () => copySuggestion(item, suggestion.text, copy));
+	item.querySelector(".useful").addEventListener("click", () => giveFeedback(suggestion, "USEFUL"));
+	item.querySelector(".not-useful").addEventListener("click", () => giveFeedback(suggestion, "NOT_USEFUL"));
+	const dismiss = item.querySelector(".dismiss");
+	if (popup) {
+		item.classList.add("popped");
+		dismiss.title = "Close";
+		dismiss.setAttribute("aria-label", "Close");
+		dismiss.addEventListener("click", hidePopup);
+	} else {
+		dismiss.addEventListener("click", () => giveFeedback(suggestion, "DISMISSED"));
+	}
+	showFeedback(item, suggestion.feedback);
+	return item;
+}
+
+/** The cards of a suggestion: the one in the tab and, while it shows, the pop-up. */
+function cardsOf(suggestion) {
+	return [...$("panel").querySelectorAll(".suggestion")].filter((card) => card.dataset.id === suggestion.id);
+}
+
+function showFeedback(card, feedback) {
+	card.querySelector(".useful").setAttribute("aria-pressed", String(feedback === "USEFUL"));
+	card.querySelector(".not-useful").setAttribute("aria-pressed", String(feedback === "NOT_USEFUL"));
+}
+
+function showSuggestionStatus(suggestion, text) {
+	cardsOf(suggestion).forEach((card) => {
+		card.querySelector(".suggestion-status").textContent = text;
+	});
+}
+
+async function giveFeedback(suggestion, feedback) {
+	const response = await fetch(`/suggestions/${suggestion.id}/feedback`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ feedback }),
+	});
+	if (!response.ok) {
+		showSuggestionStatus(suggestion, await problem(response));
+		return;
+	}
+	suggestion.feedback = feedback;
+	if (feedback === "DISMISSED") {
+		cardsOf(suggestion).forEach((card) => card.remove());
+		if (!$("suggestion-popup").children.length) {
+			hidePopup();
+		}
+		$("suggestions-empty").hidden = $("suggestions").children.length > 0;
+		return;
+	}
+	cardsOf(suggestion).forEach((card) => showFeedback(card, feedback));
+}
+
+/** Asks the suggestion as a question: answered from the lecture, or a good one for the lecturer. */
+function askSuggestion(suggestion, card) {
+	if (card.classList.contains("popped")) {
+		hidePopup();
+	}
+	selectTab("answers");
+	ask(suggestion.text, (status, answer) => {
+		const notes = {
+			ANSWERED: "Answered from the lecture: see Answers.",
+			NOT_COVERED: "Not covered yet: a good one to ask the lecturer.",
+			FAILED: "The answer could not be generated. Try again.",
+		};
+		showSuggestionStatus(suggestion, notes[status] ?? "");
+		if (status === "NOT_COVERED") {
+			answer.querySelector(".answer-status").textContent = notes.NOT_COVERED;
+		}
+	});
+}
+
+/**
+ * Copies the question, to paste in the chat of the lecture. The clipboard belongs to the
+ * window the button is in, the floating one included; when it refuses, the text is selected
+ * instead.
+ */
+async function copySuggestion(card, text, button) {
+	const view = button.ownerDocument.defaultView ?? window;
+	try {
+		await view.navigator.clipboard.writeText(text);
+		button.textContent = "Copied";
+	} catch {
+		const range = button.ownerDocument.createRange();
+		range.selectNodeContents(card.querySelector(".suggestion-text"));
+		view.getSelection().removeAllRanges();
+		view.getSelection().addRange(range);
+		button.textContent = "Press Ctrl+C";
+	}
+	setTimeout(() => {
+		button.textContent = "Copy";
+	}, 2000);
+}
+
+function popupsOn() {
+	return localStorage.getItem(POPUPS) !== "off";
+}
+
+function popUp(suggestion) {
+	if (!popupsOn() || Date.now() - state.lastPopupAt < POPUP_GAP_MS) {
+		return;
+	}
+	state.lastPopupAt = Date.now();
+	$("suggestion-popup").replaceChildren(suggestionCard(suggestion, true));
+	$("suggestion-popup").hidden = false;
+	schedulePopupHide();
+}
+
+function schedulePopupHide() {
+	clearTimeout(state.popupTimer);
+	state.popupTimer = setTimeout(hidePopup, POPUP_MS);
+}
+
+function hidePopup() {
+	clearTimeout(state.popupTimer);
+	$("suggestion-popup").hidden = true;
+	$("suggestion-popup").replaceChildren();
+}
+
+function showPopupSetting() {
+	const on = popupsOn();
+	$("suggestion-popups").setAttribute("aria-pressed", String(on));
+	$("suggestion-popups").textContent = on ? "Pop-ups on" : "Pop-ups off";
+}
+
 // Tabs
 
 function selectTab(name) {
-	for (const tab of ["answers", "transcript", "summaries"]) {
+	for (const tab of ["answers", "suggestions", "transcript", "summaries"]) {
 		const selected = tab === name;
 		$(`tab-${tab}`).setAttribute("aria-selected", String(selected));
 		$(`${tab}-view`).hidden = !selected;
+	}
+	if (name === "suggestions") {
+		state.unseenSuggestions = 0;
+		$("new-suggestions").hidden = true;
+		hidePopup();
 	}
 	if (name === "summaries") {
 		state.unseenSummaries = 0;
@@ -692,6 +893,20 @@ $("question").addEventListener("keydown", (event) => {
 $("tab-answers").addEventListener("click", () => selectTab("answers"));
 $("tab-transcript").addEventListener("click", () => selectTab("transcript"));
 $("tab-summaries").addEventListener("click", () => selectTab("summaries"));
+$("tab-suggestions").addEventListener("click", () => selectTab("suggestions"));
+$("suggestion-popups").addEventListener("click", () => {
+	localStorage.setItem(POPUPS, popupsOn() ? "off" : "on");
+	if (!popupsOn()) {
+		hidePopup();
+	}
+	showPopupSetting();
+});
+// A pop-up being read or used stays until the pointer or the focus leaves it.
+$("suggestion-popup").addEventListener("pointerenter", () => clearTimeout(state.popupTimer));
+$("suggestion-popup").addEventListener("pointerleave", schedulePopupHide);
+$("suggestion-popup").addEventListener("focusin", () => clearTimeout(state.popupTimer));
+$("suggestion-popup").addEventListener("focusout", schedulePopupHide);
+showPopupSetting();
 for (const button of [$("float-button"), $("next-float-button")]) {
 	button.addEventListener("click", async () => {
 		try {

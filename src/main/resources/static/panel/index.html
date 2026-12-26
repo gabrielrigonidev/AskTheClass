@@ -88,6 +88,7 @@
 			</div>
 			<p id="listening-warning" class="listening-warning" role="alert" hidden></p>
 			<p id="heard" class="heard" hidden></p>
+			<ul id="suggestion-popup" class="suggestion-popup" aria-live="polite" aria-label="New suggested question" hidden></ul>
 
 			<form id="ask-form" class="ask">
 				<label class="visually-hidden" for="question">Your question</label>
@@ -98,6 +99,9 @@
 
 			<div class="tabs" role="tablist">
 				<button id="tab-answers" type="button" role="tab" aria-selected="true" aria-controls="answers-view">Answers</button>
+				<button id="tab-suggestions" type="button" role="tab" aria-selected="false" aria-controls="suggestions-view">
+					Suggestions <span id="new-suggestions" class="count" hidden></span>
+				</button>
 				<button id="tab-transcript" type="button" role="tab" aria-selected="false" aria-controls="transcript-view">Transcript</button>
 				<button id="tab-summaries" type="button" role="tab" aria-selected="false" aria-controls="summaries-view">
 					Summaries <span id="new-summaries" class="count" hidden></span>
@@ -107,6 +111,15 @@
 			<section id="answers-view" class="view" role="tabpanel" aria-labelledby="tab-answers">
 				<p id="answers-empty" class="empty">Your questions and their answers appear here.</p>
 				<ol id="answers" class="answers"></ol>
+			</section>
+
+			<section id="suggestions-view" class="view" role="tabpanel" aria-labelledby="tab-suggestions" hidden>
+				<div class="view-bar">
+					<p class="hint">Questions you could ask the lecturer, after every 3 minutes of lecture.</p>
+					<button id="suggestion-popups" type="button" class="secondary" aria-pressed="true">Pop-ups on</button>
+				</div>
+				<p id="suggestions-empty" class="empty">None yet: the first ones come once the lecture passes 3 minutes.</p>
+				<ol id="suggestions" class="suggestions"></ol>
 			</section>
 
 			<section id="transcript-view" class="view" role="tabpanel" aria-labelledby="tab-transcript" hidden>
@@ -127,6 +140,29 @@
 		<p class="question"><span class="asked-at"></span> <span class="question-text"></span></p>
 		<p class="answer-text" aria-live="polite"></p>
 		<p class="answer-status"></p>
+		<div class="quote" hidden>
+			<p class="quote-time"></p>
+			<blockquote class="quote-text"></blockquote>
+			<a class="quote-link" target="_blank" rel="noopener noreferrer" hidden></a>
+		</div>
+	</li>
+</template>
+
+<template id="suggestion-template">
+	<li class="suggestion">
+		<p class="suggestion-meta">
+			<button type="button" class="cite suggestion-time"></button>
+			<span class="suggestion-kind"></span>
+		</p>
+		<p class="suggestion-text"></p>
+		<p class="suggestion-status" aria-live="polite"></p>
+		<div class="suggestion-actions">
+			<button type="button" class="ask-it">Ask AskTheClass</button>
+			<button type="button" class="secondary copy-it">Copy</button>
+			<button type="button" class="secondary icon useful" aria-pressed="false" title="Useful" aria-label="Useful">👍</button>
+			<button type="button" class="secondary icon not-useful" aria-pressed="false" title="Not useful" aria-label="Not useful">👎</button>
+			<button type="button" class="secondary icon dismiss" title="Hide this suggestion" aria-label="Hide this suggestion">✕</button>
+		</div>
 		<div class="quote" hidden>
 			<p class="quote-time"></p>
 			<blockquote class="quote-text"></blockquote>
