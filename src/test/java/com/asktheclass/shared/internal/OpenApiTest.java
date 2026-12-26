@@ -23,11 +23,12 @@ class OpenApiTest {
 			.containsOnlyKeys("/lectures", "/lectures/{id}", "/lectures/{id}/simulate", "/lectures/{id}/segments",
 					"/lectures/{id}/finish", "/lectures/{id}/questions", "/questions/{id}/stream",
 					"/lectures/{id}/summaries", "/lectures/{id}/summaries/stream", "/lectures/{id}/audio",
-					"/lectures/{id}/transcript");
+					"/lectures/{id}/transcript", "/lectures/{id}/suggestions",
+					"/lectures/{id}/suggestions/stream", "/suggestions/{id}/feedback");
 		docs.extractingPath("$.tags[*].name")
 			.asArray()
 			.containsExactly("Lectures", "Replay", "Segments", "Live audio", "Transcript", "Questions",
-					"Summaries");
+					"Summaries", "Suggestions");
 	}
 
 	@Test

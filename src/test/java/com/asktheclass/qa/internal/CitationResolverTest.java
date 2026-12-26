@@ -44,14 +44,4 @@ class CitationResolverTest {
 		assertThat(resolver.resolve("Section C1 and [see C1] are not citations.", SPANS, null)).isEmpty();
 	}
 
-	@Test
-	void linksToTheMomentInTheSource() {
-		assertThat(CitationResolver.link("https://www.youtube.com/watch?v=abc", 65_900))
-			.isEqualTo("https://www.youtube.com/watch?v=abc&t=65s");
-		assertThat(CitationResolver.link("https://youtu.be/abc", 65_000)).isEqualTo("https://youtu.be/abc?t=65s");
-		assertThat(CitationResolver.link("https://example.org/lecture.mp4#old", 65_000))
-			.isEqualTo("https://example.org/lecture.mp4#t=65");
-		assertThat(CitationResolver.link(" ", 65_000)).isNull();
-	}
-
 }

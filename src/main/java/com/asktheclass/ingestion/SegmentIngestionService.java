@@ -86,6 +86,12 @@ public class SegmentIngestionService {
 		return segments.findEndingAfter(lectureId, afterMs, limit);
 	}
 
+	/** The segments that ended after {@code fromMs} and by {@code toMs}, in order. */
+	@Transactional(readOnly = true)
+	public List<Segment> segmentsBetween(LectureId lectureId, long fromMs, long toMs) {
+		return segments.findEndingBetween(lectureId, fromMs, toMs);
+	}
+
 	@Transactional(readOnly = true)
 	public Optional<TranscriptExcerpt> textBetween(LectureId lectureId, long fromMs, long toMs) {
 		return textBetween(lectureId, fromMs, toMs, Integer.MAX_VALUE);

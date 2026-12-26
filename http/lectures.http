@@ -78,3 +78,13 @@ Content-Type: text/vtt
 
 ### Block summaries written so far (one per 10 minutes; the last, partial one when the lecture finishes)
 GET {{host}}/lectures/{{realLectureId}}/summaries
+
+### Suggested questions so far (up to 2 per 3 minutes of lecture, each citing its span)
+# @name suggestions
+GET {{host}}/lectures/{{realLectureId}}/suggestions
+
+### Rate the first suggestion: USEFUL, NOT_USEFUL or DISMISSED (hidden by the panel)
+PUT {{host}}/suggestions/{{suggestions.response.body.$[0].id}}/feedback
+Content-Type: application/json
+
+{"feedback": "USEFUL"}

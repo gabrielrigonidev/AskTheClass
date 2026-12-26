@@ -91,13 +91,13 @@ class BlockSummaryTest {
 		assertThat(written).extracting(BlockSummary::blockIndex).containsExactly(0, 1, 2);
 		assertThat(written.getLast()).isEqualTo(new BlockSummary(2, 20 * MINUTE_MS, MINUTES * MINUTE_MS, "00:20:00",
 				"- The lecturer explained one idea."));
-		assertThat(chatModel.callsContaining(topic)).isEqualTo(3);
+		assertThat(chatModel.callsContaining(topic, "Lecture block from")).isEqualTo(3);
 
 		// The same events delivered again: nothing new is written and the model is not called.
 		trigger.on(new ChunkCreated(UUID.randomUUID(), id, 99, 0, MINUTES * MINUTE_MS, "repeated"));
 		trigger.on(new LectureFinished(id, MINUTES * MINUTE_MS));
 		assertThat(summaries.list(id)).hasSize(3);
-		assertThat(chatModel.callsContaining(topic)).isEqualTo(3);
+		assertThat(chatModel.callsContaining(topic, "Lecture block from")).isEqualTo(3);
 
 		assertThat(mvc.get().uri("/lectures/{id}/summaries", id.value())).hasStatusOk()
 			.bodyJson()

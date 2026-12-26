@@ -15,7 +15,7 @@ class PieceTranscriberTest {
 	@Test
 	void withNoTranscriptionModelTheServiceIsUnavailable() {
 		var noModel = new StaticListableBeanFactory().getBeanProvider(TranscriptionModel.class);
-		var properties = new AskTheClassProperties(null, null, null, null, null,
+		var properties = new AskTheClassProperties(null, null, null, null, null, null,
 				new AskTheClassProperties.Transcription("gpt-transcribe", "en", 200, 30));
 		PieceTranscriber transcriber = new PieceTranscriber(noModel, properties);
 

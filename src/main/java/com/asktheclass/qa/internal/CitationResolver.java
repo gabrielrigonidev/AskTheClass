@@ -1,6 +1,5 @@
 package com.asktheclass.qa.internal;
 
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,6 +10,7 @@ import java.util.regex.Pattern;
 
 import com.asktheclass.retrieval.RetrievedChunk;
 import com.asktheclass.shared.Timestamps;
+import com.asktheclass.shared.VideoLinks;
 
 /**
  * Turns the span ids cited in an answer ({@code [C2]}, {@code [C1, C3]}) into lecture time
@@ -37,37 +37,10 @@ final class CitationResolver {
 			RetrievedChunk span = spans.get(id);
 			if (span != null) {
 				citations.add(new Citation(id, span.source(), span.chunkId(), span.startMs(), span.endMs(),
-						Timestamps.format(span.startMs()), link(sourceUrl, span.startMs()), span.text()));
+						Timestamps.format(span.startMs()), VideoLinks.at(sourceUrl, span.startMs()), span.text()));
 			}
 		}
 		return citations;
-	}
-
-	/**
-	 * The source URL at a moment: a {@code t} parameter for YouTube, a media fragment
-	 * ({@code #t=}) otherwise.
-	 */
-	static String link(String sourceUrl, long startMs) {
-		if (sourceUrl == null || sourceUrl.isBlank()) {
-			return null;
-		}
-		long seconds = startMs / 1000;
-		String base = sourceUrl.strip();
-		int fragment = base.indexOf('#');
-		if (fragment >= 0) {
-			base = base.substring(0, fragment);
-		}
-		String host;
-		try {
-			host = URI.create(base).getHost();
-		}
-		catch (IllegalArgumentException ex) {
-			host = null;
-		}
-		if (host != null && (host.endsWith("youtube.com") || host.equals("youtu.be"))) {
-			return base + (base.contains("?") ? "&" : "?") + "t=" + seconds + "s";
-		}
-		return base + "#t=" + seconds;
 	}
 
 }

@@ -17,8 +17,8 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("asktheclass")
 public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunking chunking,
-		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Summary summary, @Valid @NotNull Simulator simulator,
-		@Valid @NotNull Transcription transcription) {
+		@Valid @NotNull Retrieval retrieval, @Valid @NotNull Summary summary, @Valid @NotNull Suggestions suggestions,
+		@Valid @NotNull Simulator simulator, @Valid @NotNull Transcription transcription) {
 
 	/**
 	 * @param embeddingDimensions size of the embedding vectors; also the Flyway placeholder
@@ -52,6 +52,22 @@ public record AskTheClassProperties(@Valid @NotNull Ai ai, @Valid @NotNull Chunk
 
 		public long blockMs() {
 			return blockMinutes * 60_000L;
+		}
+
+	}
+
+	/**
+	 * @param enabled whether the lecture gets suggested questions at all
+	 * @param windowMinutes length of the lecture windows that get one round of suggestions each
+	 * @param maxPerRound most questions kept from one round
+	 * @param duplicateDistance cosine distance below which a question counts as a repeat of one
+	 * already suggested for the lecture, and is dropped
+	 */
+	public record Suggestions(boolean enabled, @Min(1) @Max(30) int windowMinutes, @Min(1) @Max(5) int maxPerRound,
+			@DecimalMin("0.0") @DecimalMax("2.0") double duplicateDistance) {
+
+		public long windowMs() {
+			return windowMinutes * 60_000L;
 		}
 
 	}

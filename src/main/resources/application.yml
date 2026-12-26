@@ -61,7 +61,7 @@ management:
 
 springdoc:
   # The OpenAPI description at /v3/api-docs covers the application's API, not Actuator or the panel.
-  paths-to-match: /lectures/**, /questions/**
+  paths-to-match: /lectures/**, /questions/**, /suggestions/**
   default-produces-media-type: application/json
   swagger-ui:
     path: /swagger-ui.html
@@ -80,6 +80,13 @@ asktheclass:
     recent-max-tokens: 600 # cap for the recent-speech candidate
   summary:
     block-minutes: 10
+  suggestions:
+    enabled: true
+    # One model call per window of lecture, for questions a student could ask the lecturer.
+    window-minutes: 3
+    max-per-round: 2
+    # A question this close to one already suggested for the lecture is a repeat.
+    duplicate-distance: 0.2
   simulator:
     default-speed: 1.0
   transcription:

@@ -49,9 +49,9 @@ public class ScriptedChatModel implements ChatModel {
 		script = DEFAULT;
 	}
 
-	/** Calls whose prompt (system and user text) contains {@code text}. */
-	public long callsContaining(String text) {
-		return prompts.stream().filter(prompt -> prompt.getContents().contains(text)).count();
+	/** Calls whose prompt (system and user text) contains every one of {@code texts}. */
+	public long callsContaining(String... texts) {
+		return prompts.stream().filter(prompt -> containsAll(prompt.getContents(), texts)).count();
 	}
 
 	/** System and user text of the last prompt that contains {@code text}. */
@@ -86,6 +86,15 @@ public class ScriptedChatModel implements ChatModel {
 			.usage(new DefaultUsage(promptTokens, pieces.get(), promptTokens + pieces.get()))
 			.build()));
 		return text.concatWith(usage);
+	}
+
+	private static boolean containsAll(String contents, String... texts) {
+		for (String text : texts) {
+			if (!contents.contains(text)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static String textOf(ChatResponse response) {

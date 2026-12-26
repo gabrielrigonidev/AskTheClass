@@ -38,9 +38,9 @@ class OpenApiConfiguration {
 			(the repository's `datasets/lectures/` has one; `speed` 20 plays an hour in 3 minutes), \
 			ask a question with an `X-Student-Id` header, then open the answer stream it returns.
 
-			**Streams:** the answer and the summaries are server-sent events. Swagger UI shows an \
-			answer once its stream closes; the summary stream stays open, so read it with \
-			`EventSource` or `curl -N` instead. The floating panel at `/panel/` uses both.
+			**Streams:** the answer, the summaries and the suggested questions are server-sent events. \
+			Swagger UI shows an answer once its stream closes; the summary and suggestion streams stay \
+			open, so read them with `EventSource` or `curl -N` instead. The floating panel at `/panel/` uses all three.
 
 			**Errors** follow Problem Details (RFC 9457).
 			""";
@@ -62,7 +62,9 @@ class OpenApiConfiguration {
 					new Tag().name("Live audio").description("Transcribe the lecture's audio as it plays, in pieces"),
 					new Tag().name("Transcript").description("Read what was said so far"),
 					new Tag().name("Questions").description("Ask about what was said so far and stream the answer"),
-					new Tag().name("Summaries").description("A summary of every 10 minutes of lecture")));
+					new Tag().name("Summaries").description("A summary of every 10 minutes of lecture"),
+					new Tag().name("Suggestions")
+						.description("Questions a student could ask the lecturer about what was just said")));
 	}
 
 	/**
@@ -85,7 +87,7 @@ class OpenApiConfiguration {
 				var responses = operation.getResponses();
 				responses.putIfAbsent("400", new ApiResponse().description("Invalid id, parameter or body"));
 				if (path.contains("{id}")) {
-					responses.putIfAbsent("404", new ApiResponse().description("No lecture or question with this id"));
+					responses.putIfAbsent("404", new ApiResponse().description("No lecture, question or suggestion with this id"));
 				}
 				responses.forEach((status, response) -> {
 					if (status.startsWith("4") || status.startsWith("5")) {
