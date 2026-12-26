@@ -21,11 +21,16 @@ The MVP is a Spring Boot backend that replays a recorded lecture as if it were l
 - An optional topic and glossary per lecture, set before it starts, to help the transcription spell technical terms and to frame the summaries.
 - A panel made for listening: a sound level meter and a warning when no sound arrives, a transcript tab, citations that show the quoted text, a guided start that opens the floating panel, and a button that fills in the dataset lecture.
 
+**Milestone 8, suggested questions**
+
+- After every 3 minutes of lecture, the model suggests up to 2 questions a student could ask the lecturer about what was just said, each citing the span that prompted it. The panel pops the newest one up for a moment and lists them all in a Suggestions tab, where a question can be asked to AskTheClass, copied to the lecture's chat, rated or hidden (ADR 0014).
+
 **Out of the MVP**
 
 - Streaming transcription with text in 1 to 2 seconds (OpenAI Realtime API) and a Chrome extension side panel (V3). The extension could also draw the panel's cards over the video player itself, as translucent windows the student can move.
 - Lecturer dashboard with question clustering and intent classification (V2).
 - Panel extras (V2): questions that wait until the lecture covers them and are then answered ("Notify me when covered"); one-click questions ("Explain the last minute", "Summary so far", "Define" a glossary term); a "My lectures" page with Markdown export of the answers and summaries; keyboard shortcuts (`/` focuses the question) and a font size setting; the session's transcription cost in the listening bar.
+- Suggested questions, later: mark a suggestion once the lecture answers it ("covered at 00:12:30"), and a "Suggest questions now" button for the last 5 minutes.
 - Real authentication: the student is identified by an `X-Student-Id` header.
 - A full frontend: the API is exercised with `.http` files and the floating panel.
 
@@ -82,6 +87,7 @@ AskTheClass/
     │   ├── ingestion/          # segments -> chunks
     │   ├── retrieval/          # embeddings + vector search
     │   ├── summary/            # per-block summaries
+    │   ├── suggestion/         # milestone 8: questions to ask the lecturer
     │   ├── qa/                 # questions, prompt, streaming
     │   └── shared/             # common types (LectureId), properties, token counter
     ├── main/resources/
@@ -165,6 +171,7 @@ Receives segments, stores the raw text and closes chunks.
   - `ingest(lectureId, feed, segment)`: calls `LectureService.advanceTo(lectureId, feed, segment.endMs)` first (which locks the lecture row and rejects segments behind the clock or from another feed), persists the segment and hands it to the chunker.
   - `finish(lectureId, feed)`: locks the lecture, closes the open chunk and finishes the lecture in one transaction, so segments still arriving wait and are then rejected.
   - `segmentsAfter(lectureId, afterMs, limit)`: the stored segments that end after a time, in order; the source of the transcript.
+  - `segmentsBetween(lectureId, fromMs, toMs)`: the segments that ended in a time range, with their times; the source of the suggested questions.
   - `textBetween(lectureId, fromMs, toMs[, maxTokens])`: raw text of the segments that ended in a time range, as a `TranscriptExcerpt` with its start and end. The source of recent speech (capped at `maxTokens` by dropping the oldest segments) and of block summaries (uncapped). Summaries read segments rather than chunks so the overlap sentence repeated between chunks is summarized once.
 - `Chunker`: one `ChunkAssembler` per live lecture. Segments are joined into sentences first; a sentence spans from the earliest start of its segments (cues can overlap) to the end of the segment where it ends, and a chunk starts at the earliest start of its sentences. Sentences fill a chunk until the next one would take it past about 250 tokens (counted with JTokkit, `cl100k_base`, with special tokens such as `<|endoftext|>` counted as ordinary text); the chunk then closes and its last sentence opens the next one as overlap. Text without sentence punctuation is cut at a segment end once the unfinished sentence passes the target size.
 - The open buffer lives in memory as a cache of what is stored. Rebuilding it from the stored segments on every call would be simpler but quadratic over a lecture (ADR 0010). Under the lecture lock, every call checks that the buffer has taken exactly the stored segments; after a rolled-back transaction or a restart it is rebuilt from `transcript_segment`, and the chunks it closes on the way, already stored, are dropped. Changing the chunking settings while a lecture is live is not supported: the rebuild logs a warning when its chunk count differs from the stored one.
@@ -189,8 +196,18 @@ Incremental summary per 10-minute block.
 - `BlockSummaryTrigger`: listens to `ChunkCreated`; a chunk that ends past a block boundary means the blocks before it are complete, and those with no summary yet are summarized. On `LectureFinished`, it also summarizes the partial last block. Both listeners run with no transaction (`propagation = NOT_SUPPORTED`), so no connection is held while the model is called.
 - `BlockSummarizer`: under a per-lecture lock, skips blocks that already have a summary or no speech, reads each block's text with `SegmentIngestionService.textBetween`, calls the `ChatClient` (2 to 4 bullet points, only from the transcript) and, in a short transaction, inserts with `ON CONFLICT DO NOTHING` and publishes `BlockSummarized`.
 - `SummaryService`: public API to list the summaries of a lecture.
-- `SummaryStream`: one multicast sink per lecture with open streams. A stream subscribes to the live sink first, then reads the stored summaries, and sends each block once, so a summary written in between is not missed. A `@TransactionalEventListener` pushes `BlockSummarized` after the commit. The stream stays open until the client leaves or the async timeout (2 minutes) ends it; `EventSource` reconnects and gets the stored ones again.
+- `SummaryStream`: one multicast sink per lecture with open streams (`LiveStreams`). A stream subscribes to the live sink first, then reads the stored summaries, and sends each block once, so a summary written in between is not missed. A `@TransactionalEventListener` pushes `BlockSummarized` after the commit. The stream stays open until the client leaves or the async timeout (2 minutes) ends it; `EventSource` reconnects and gets the stored ones again.
 - Event: `BlockSummarized(lectureId, summary)`.
+
+### suggestion (milestone 8)
+
+Questions a student could ask the lecturer, one round per 3-minute window of lecture (ADR 0014).
+
+- `SuggestionTrigger`: listens to `ChunkCreated` with no transaction; a chunk that ends past a window's end means everything said in the window is stored.
+- `QuestionSuggester`: for every window the chunk has passed with no round yet, claims it by inserting its `suggestion_round` row (`ON CONFLICT DO NOTHING`), so an event delivered twice never calls the model twice. It reads the window's segments with `SegmentIngestionService.segmentsBetween`, groups them into numbered spans of about 30 seconds (`Span`), and calls the `ChatClient` with the lecture topic, the latest block summary, the last 10 questions suggested and the spans (`SuggestionPrompt`). The reply is structured output (`responseEntity(ModelReply.class)`): up to 2 questions, each with a kind (`CLARIFY`, `DEEPER`, `EXAMPLE`, `CONNECT`) and the id of the span that prompted it. Questions citing an id the prompt did not have are dropped; the rest are embedded and, in a short transaction, those within `duplicate-distance` of a question already suggested for the lecture are dropped (pgvector, so two questions of one round are compared too), the others stored, and `QuestionsSuggested` published. That transaction first takes a Postgres advisory lock for the lecture: two rounds of one lecture can run at the same time, and the second one to store waits and then compares its questions with those of the first.
+- `SuggestionService`: public API to list a lecture's suggestions, each with the quoted span and a link to that moment of the video, and to record the student's feedback.
+- `SuggestionStream`: like `SummaryStream`, the stored suggestions then each new one, pushed after the commit through `LiveStreams`.
+- Event: `QuestionsSuggested(lectureId, questions)`.
 
 ### qa
 
@@ -218,6 +235,8 @@ Student questions and streamed answers.
 - `AskTheClassProperties`: `@ConfigurationProperties("asktheclass")`, validated at startup.
 - `SharedConfiguration`: turns on `AskTheClassProperties` and provides the `Clock` bean. There is no AI configuration class: `AnswerGenerator` and `BlockSummarizer` build their `ChatClient` from the `ChatClient.Builder` that Spring AI configures, and the model and its options come from `spring.ai.openai.chat.options` in `application.yml`.
 - `OpenApiConfiguration` describes the API for Swagger UI, and `PanelConfiguration` serves the panel at `/panel/` (`/panel` redirects there).
+- `LiveStreams`: pushes items to the streams a lecture has open, for the summary and suggestion streams. One sink per lecture, counted in and out by its streams under the map's lock for that lecture, so a stream never subscribes to a sink another one has just removed; emissions are serialized, because two transactions of one lecture can commit at the same moment and a Reactor sink refuses concurrent emissions.
+- `VideoLinks`: the lecture's video at a moment (`?t=` for YouTube, `#t=` otherwise), for citations and suggested questions.
 - `TokenCounter`: facade over JTokkit, used by the chunker and to cap the recent speech that goes into the answer prompt.
 
 ## Data model and Flyway migrations
@@ -235,6 +254,7 @@ One migration per table, each table owned by exactly one module. Migrations are 
 | `V7__question.sql` | `question` | qa | `id`, `lecture_id`, `student_id`, `asked_at_ms`, `text`, `embedding vector`, `status`, `answer`, `citations jsonb`, `model`, `prompt_tokens`, `completion_tokens`, `created_at`, `answered_at` | 4 |
 | `V8__block_summary.sql` | `block_summary` | summary | `id`, `lecture_id`, `block_index`, `start_ms`, `end_ms`, `summary`, `model`, `prompt_tokens`, `completion_tokens`, `created_at` | 5 |
 | `V9__lecture_context.sql` | `lecture` | lecture | adds `topic text` and `glossary text[]`, both optional | 7 |
+| `V10__suggestion.sql` | `suggestion_round`, `suggested_question` | suggestion | `suggestion_round`: `lecture_id`, `round_index`, `start_ms`, `end_ms`, `model`, token counts; `suggested_question`: `id`, `lecture_id`, `round_index`, `kind`, `text`, `start_ms`, `end_ms`, `quote`, `embedding vector`, `feedback` | 8 |
 
 `question.citations` is `jsonb` rather than `uuid[]` because a citation of recent speech has a time range but no chunk id. Each citation also keeps the text it quotes; answers stored before milestone 7 have none.
 
@@ -245,6 +265,7 @@ Indexes:
 - `chunk(lecture_id, seq)` unique, and `transcript_segment(lecture_id, end_ms)`.
 - `chunk_embedding(lecture_id, end_ms)`: the RAG filter by lecture and position. Search computes the distance to each selected chunk; there is no HNSW index (ADR 0009).
 - `block_summary(lecture_id, block_index)` unique: no duplicate summary if the event arrives twice.
+- `suggestion_round(lecture_id, round_index)` primary key: the insert claims the window, so it gets one round however many times the event arrives.
 
 Why no HNSW: an approximate index over all lectures applies the lecture and position filter after the scan, so it can return fewer than k rows once several lectures are stored. One lecture has only tens to hundreds of chunks, so exact search per lecture is fast, exact and deterministic (ADR 0009).
 
@@ -252,7 +273,7 @@ Why no HNSW: an approximate index over all lectures applies the lecture and posi
 
 ## REST API and SSE
 
-Nine endpoints cover the MVP; milestone 7 adds two more, for live audio and the transcript. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
+Nine endpoints cover the MVP; milestone 7 adds two more, for live audio and the transcript, and milestone 8 three, for the suggested questions. Errors follow Problem Details (RFC 9457), which Spring Boot supports out of the box.
 
 | Method | Route | Module | What it does |
 | --- | --- | --- | --- |
@@ -265,6 +286,9 @@ Nine endpoints cover the MVP; milestone 7 adds two more, for live audio and the 
 | GET | `/lectures/{id}/transcript?afterMs=0` | ingestion | Milestone 7: what was said so far, as the stored segments that end after `afterMs`, in order, 500 at most, with `more` when there are others; used by the panel's transcript tab |
 | GET | `/lectures/{id}/summaries` | summary | Lists the per-block summaries |
 | GET | `/lectures/{id}/summaries/stream` | summary | SSE stream of the lecture's summaries (`summary` events, `id` = block index): those already written, then each new one; used by the floating panel |
+| GET | `/lectures/{id}/suggestions` | suggestion | Milestone 8: the suggested questions so far, oldest first, each with its `kind`, the cited span (`startMs`, `endMs`, `timestamp`, `quote`, `link`) and the student's `feedback` |
+| GET | `/lectures/{id}/suggestions/stream` | suggestion | SSE stream of the suggested questions (`suggestion` events, `id` = suggestion id): those stored, then each new one; used by the floating panel |
+| PUT | `/suggestions/{id}/feedback` | suggestion | Body `{"feedback"}`: `USEFUL`, `NOT_USEFUL` or `DISMISSED` (hidden by the panel); answers `204` |
 | POST | `/lectures/{id}/questions` | qa | Registers the question (`X-Student-Id` header, body `{"text"}`), fixes `asked_at_ms`, starts the answer and answers `202` with `questionId`, `askedAtMs` and the stream URL |
 | GET | `/questions/{id}/stream` | qa | SSE stream of the answer |
 
@@ -276,7 +300,7 @@ The answer stream emits three event types:
 
 Separating the question `POST` from the stream `GET` lets a client reconnect without resending the question, and lets each part be tested on its own. The answer is generated once per question, whether zero, one or many clients open the stream.
 
-The running application describes this API in OpenAPI 3.1 at `/v3/api-docs` and serves Swagger UI at `/swagger-ui.html` (ADR 0013): every operation with its statuses, the Problem Details errors and the type of each stream event. Swagger UI shows an answer stream once it closes; the summary stream stays open, so it is read with `EventSource`, `curl -N` or the panel.
+The running application describes this API in OpenAPI 3.1 at `/v3/api-docs` and serves Swagger UI at `/swagger-ui.html` (ADR 0013): every operation with its statuses, the Problem Details errors and the type of each stream event. Swagger UI shows an answer stream once it closes; the summary and suggestion streams stay open, so they are read with `EventSource`, `curl -N` or the panel.
 
 ### Floating panel
 
@@ -290,6 +314,7 @@ The MVP's only frontend (ADR 0008), added in milestone 6: a static page served b
 - Look (milestone 7, before the demo GIF): a dark theme of translucent "glass" cards on a near-black background, with a teal accent (`#2dd4bf`), pill-shaped buttons and tabs, and the system's fonts, so the panel loads nothing from the network. Inside the one floating window, the cards stack like separate windows: a control bar with the lecture clock, the listening bar with a small live waveform of the sound level, the question field, and each answer as a teal-tinted card with its citations as chips and the quoted text as a card laid over it. A web page gets a single, opaque floating window, so truly separate overlapping windows wait for the browser extension (V3).
 - It uses only the public API; the summary stream and the transcript are the endpoints added for it.
 - From milestone 7, a third way to start: "Listen to a lecture as it plays". The student gives the title and, optionally, a topic, a glossary (terms separated by commas) and the video's link, which only lets the citations open the video at their minute (the transcription comes from the audio, never from the link); chooses a browser tab or the microphone, and picks the tab playing the lecture in the browser's share dialog. An `AudioWorklet` (`piece-recorder.js`) turns the audio into 16 kHz mono; `live-audio.js` cuts it into pieces at the first pause after 10 seconds, or at the quietest moment by 20 seconds, skips the pieces with less than half a second of speech, encodes each one as Opus in Ogg and posts them one at a time to `POST /lectures/{id}/audio`, retrying once after a network or server error. The panel shows how much it has heard, a sound level meter, how many pieces wait and the last text transcribed; after 20 seconds without any sound it warns that the video may be paused or the tab's audio not shared. "Stop", or the browser's "Stop sharing", sends the last piece and calls `POST /lectures/{id}/finish` once the lecture has started.
+- From milestone 8, a Suggestions tab lists the suggested questions, newest first, from `GET /lectures/{id}/suggestions/stream`, with a count of the new ones. A new one also pops up above the question field for 20 seconds, at most once every 2 minutes, and stays while the pointer or the focus is on it; "Pop-ups off" keeps only the tab, and the choice is kept in `localStorage`. Each card shows the kind and the minute it cites, which opens the quoted span like a citation, and has "Ask AskTheClass" (the question goes through the usual questions API; when the answer is "not covered yet", the card says it is a good one to ask the lecturer), "Copy" (to paste in the lecture's chat; the text is selected when the browser refuses the clipboard), 👍, 👎 and a button that hides it.
 - Listening is the page's first form; the replay and following by id sit below it. "Fill in the MIT example" fills the form with the dataset lecture, and the form keeps its last values in `localStorage`. Once the capture runs, the page tries to open the floating panel itself; the browser may refuse without a recent click, and the page then asks for one click on "Open the floating panel" before playing the video.
 
 ## Main flows and events
@@ -305,6 +330,7 @@ flowchart LR
         S --> C[Chunker]
         C -->|ChunkCreated| I[ChunkIndexer]
         C -->|ChunkCreated| B[BlockSummaryTrigger]
+        C -->|ChunkCreated| SG[SuggestionTrigger, milestone 8]
         I --> E[(chunk_embedding)]
     end
     subgraph Question
@@ -323,12 +349,14 @@ The same flows in text:
 1. Ingestion: `LectureReplayer` → `SegmentIngestionService.ingest` (stores the segment, `LectureService.advanceTo`) → `Chunker` → `ChunkCreated` event → `ChunkIndexer` (embedding) and `BlockSummaryTrigger` (summary), both asynchronous. At the end of the file, or when a delivery fails: `SegmentIngestionService.finish` (closes the open chunk) → `LectureService.finish` → `LectureFinished`, in one transaction.
 2. Question: `POST /lectures/{id}/questions` → `QuestionService` fixes `asked_at_ms` from `LectureService.currentPositionMs` → recent speech from `SegmentIngestionService.textBetween` → `ChunkSearch.search` → (no candidate: fixed "not covered yet" answer) → `PromptBuilder` → `ChatClient.stream()` (the model may reply `NOT_COVERED`) → `token` events over SSE → answer, citations and token counts stored in `question` → `citations` and `done` events.
 3. Live audio (milestone 7): the panel → `POST /lectures/{id}/audio` with a piece and its offset → `PieceTranscriber` (`TranscriptionModel`, prompt with the glossary and the previous text) → one segment from the offset to the offset plus the piece's duration → `SegmentIngestionService.ingest` with the `EXTERNAL` feed → the ingestion flow above, unchanged. "Stop" → the last piece, then `POST /lectures/{id}/finish`.
+4. Suggested questions (milestone 8): `ChunkCreated` → `SuggestionTrigger` → `QuestionSuggester` claims each 3-minute window the chunk has passed → the window's segments as numbered spans → `ChatClient` with structured output → questions citing invented ids dropped → embeddings → repeats dropped, the rest stored in `suggested_question` with `QuestionsSuggested`, in one short transaction → `SuggestionStream` → the panel.
 
 | Event | Published by | Consumed by |
 | --- | --- | --- |
 | `LectureStarted` | lecture | none in the MVP; hook for notifications in V2 |
-| `ChunkCreated` | ingestion | retrieval (embedding), summary (block boundary check) |
+| `ChunkCreated` | ingestion | retrieval (embedding), summary (block boundary check), suggestion (window boundary check) |
 | `BlockSummarized` | summary | summary's `SummaryStream`, for the floating panel (milestone 6); basis for notifying students in V2 |
+| `QuestionsSuggested` | suggestion | suggestion's `SuggestionStream`, for the floating panel (milestone 8) |
 | `LectureFinished` | lecture | summary (summarizes the partial last block) |
 
 The JDBC event publication registry keeps only publications still waiting for a listener: completed ones are deleted (`spring.modulith.events.completion-mode: delete`, ADR 0003), because `ChunkCreated` carries the chunk text.
@@ -364,6 +392,11 @@ asktheclass:
     recent-max-tokens: 600       # cap for the recent-speech candidate
   summary:
     block-minutes: 10
+  suggestions:                   # milestone 8
+    enabled: true
+    window-minutes: 3            # one round of suggestions per window
+    max-per-round: 2
+    duplicate-distance: 0.2      # a question this close to one already suggested is a repeat
   simulator:
     default-speed: 1.0
   transcription:                 # milestone 7
@@ -373,6 +406,8 @@ asktheclass:
     max-piece-seconds: 30
 ```
 
+The suggested questions cost one chat call per 3-minute window: on the MIT lecture, 25 calls with about 1,500 prompt and 340 completion tokens each, plus one embedding call per round with questions.
+
 Set a monthly spending limit in the OpenAI dashboard before the first real call.
 
 ## Testing and evaluation strategy
@@ -381,7 +416,7 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 
 | Level | What it covers | Tools | Runs in CI |
 | --- | --- | --- | --- |
-| Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver`, `NotCoveredFilter` | JUnit, AssertJ | Yes |
+| Unit | `VttParser`, `SentenceSplitter`, `Chunker`, `PromptBuilder`, `CitationResolver`, `NotCoveredFilter`, and the spans, windows and reply filter of the suggested questions | JUnit, AssertJ | Yes |
 | Modularity | No module touches another's `internal`; generates the module documentation | Spring Modulith `ApplicationModules.verify()` | Yes |
 | Integration | Ingestion → chunk → embedding → search, with real Postgres and stub models | Testcontainers (`pgvector/pgvector`), Modulith `Scenario` for events | Yes |
 | Evaluation | Retrieval and answer quality on a real lecture | `RetrievalEvaluationTest` tagged `eval`, real key, a few cents per run | No, manual |
@@ -394,6 +429,8 @@ Four levels of tests. Only the evaluation calls OpenAI for real, and it runs on 
 - A question far from anything said returns the "not covered yet" message without calling the chat model; when the model says the spans do not answer, its marker is never streamed.
 - Reconnecting to the stream mid-answer or after it ends does not call the model again.
 - A `ChunkCreated` event delivered twice creates no duplicate embedding or summary.
+- A suggested question cites a span of the window it was suggested for, never what came after; invented span ids and repeats of earlier questions are dropped, also between two rounds storing at the same moment, and an event delivered twice never calls the model again (`SuggestionTest`).
+- Items emitted to a lecture's streams from many threads at once all arrive (`LiveStreamsTest`).
 
 **Evaluation set**
 
@@ -413,7 +450,7 @@ Automated tests use a stub `TranscriptionModel`: posting pieces creates segments
 
 ## Implementation roadmap
 
-Seven milestones in sequence; each ends with something demonstrable and a tagged commit. AI only enters in milestone 3, after the data flow is tested. Milestone 7 brings live audio forward from V3 (ADR 0012).
+Eight milestones in sequence; each ends with something demonstrable and a tagged commit. AI only enters in milestone 3, after the data flow is tested. Milestone 7 brings live audio forward from V3 (ADR 0012).
 
 1. **Skeleton**: generated project, `docker-compose` with pgvector (two databases), Flyway with `V1`, `ModularityTest` passing, CI on GitHub Actions.
    - Done when: `./mvnw verify` passes in CI with Testcontainers.
@@ -430,6 +467,8 @@ Seven milestones in sequence; each ends with something demonstrable and a tagged
    - Chunk size: 250 tokens kept after the evaluation (150: MRR 0.759, 250: 0.786, 400: 0.804); 400 is ahead by one question out of 30 and sends 60% more text to the chat model per answer.
 7. **Live audio**: `transcription` module and `POST /lectures/{id}/audio`, tab or microphone capture in the panel with pieces cut at pauses, lecture `topic` and `glossary` (`V9`), the transcript endpoint and the panel's listening aids (level meter, transcript tab, quoted citations, guided start), the transcription evaluation and the demo GIF (ADR 0012).
    - Done when: with the MIT lecture playing in a browser tab, the panel listens to it and answers a question with a citation that opens the video at the right minute, shown in the README's demo GIF; `docs/eval-results.md` reports the word error rate of the transcription and hit@k on the transcribed lecture.
+8. **Suggested questions**: `suggestion` module (`V10`), one round per 3-minute window triggered by `ChunkCreated`, structured output with cited spans, repeats dropped by embedding, the stream and feedback endpoints, and the panel's Suggestions tab with pop-ups, "Ask AskTheClass", "Copy" and feedback (ADR 0014).
+   - Done when: the MIT lecture, replayed, gets up to 2 questions per window, each citing a span of its own window, and the panel pops up a new one and lets the student ask it, copy it, rate it and hide it. The first replay made 25 rounds and 43 questions.
 
 ## Recorded decisions and open points
 
@@ -450,6 +489,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 | [0011](adr/0011-model-decides-not-covered.md) | The chat model decides "not covered yet"; `max-distance` only pre-filters | Distances of "covered" and "said in two minutes" overlap, so no threshold separates them |
 | [0012](adr/0012-live-audio-from-a-tab.md) | Live audio: the panel captures a tab in pieces cut at pauses, the backend transcribes them into `EXTERNAL` segments (milestone 7) | Reuses the existing feed with no new dependency; streaming transcription and a Chrome extension stay in V3 |
 | [0013](adr/0013-openapi-with-springdoc.md) | OpenAPI description and Swagger UI generated by springdoc | A browsable, always current API reference; the spec's table stays as the overview |
+| [0014](adr/0014-suggested-questions.md) | Suggested questions: one round per 3-minute window, claimed before the model call, structured output citing 30-second spans, repeats dropped by embedding (milestone 8) | Close enough to the moment to ask, about 25 calls an hour, and never the same question twice |
 
 **Open points**
 
@@ -465,6 +505,7 @@ Each decision below is a short ADR in `docs/adr/`. Open points do not block the 
 - [ ] Video paused, sought or played faster while the panel listens: the lecture clock is the captured audio time, so every later citation shifts by the difference. Two fixes are recorded, not built: leave digital silence (exact zeros, which a paused tab sends) out of the clock, so pausing needs nothing from the student; and a "Sync" button where the student types the video's time, which covers seeking forward and other speeds. Seeking back cannot be synced, because the lecture clock never goes back.
 - [ ] Transcription slower than real time: unlikely with Opus pieces, which took 0.9 to 3.1 seconds on a slow connection where WAV pieces took 13 to more than 20 (ADR 0012); if the backlog keeps growing on a real lecture, drop pieces or tell the student.
 - [ ] Global and time-based questions ("what have we covered so far?", "what did the professor say at the end?") do poorly with top-k chunks: in the milestone 4 smoke test, the second one cited 01:04:56 for a lecture that ended at 01:17:35. Consider sending the closed block summaries, or the last spans, as extra context.
+- [ ] Suggested questions arrive after the chunk that closes past their window, 1 to 2 minutes of speech later. A trigger on the segments would bring them sooner, at the cost of a new event; decide once the panel is used on a live lecture.
 - [ ] Restart during a live lecture: the chunker rebuilds its buffer from `transcript_segment`, but a replay thread does not resume, so a replayed lecture stays `LIVE` and, being `REPLAY`, cannot be finished through the API. Acceptable in the MVP, or resume or finish such lectures at startup.
 
 ## References

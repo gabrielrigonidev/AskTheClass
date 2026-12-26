@@ -18,7 +18,8 @@ The floating panel following a real MIT OpenCourseWare lecture: an answer stream
 - **Streamed answers.** Tokens arrive over Server-Sent Events; the first one shows up about 1 to 2 seconds after the question. Reconnecting never calls the model twice.
 - **Listens to the lecture.** The panel captures the audio of the tab playing the video (or a microphone), cuts it at pauses into pieces of about 15 seconds and encodes them as Opus in the browser, ten times smaller than WAV; the backend transcribes each piece with `gpt-transcribe`, guided by the lecture's glossary. The audio is never stored.
 - **Block summaries.** Every 10 minutes of lecture gets a short summary a few seconds after the block ends.
-- **A floating panel.** A static page that opens as an always-on-top window (Document Picture-in-Picture) to sit beside the video, with the answers, the transcript so far and the block summaries.
+- **Questions to ask the lecturer.** After every 3 minutes, the model suggests up to 2 questions about what was just said, each citing its minute; the newest pops up in the panel, and any of them can be asked to AskTheClass, copied to the lecture's chat, rated or hidden. Repeats are dropped by comparing embeddings.
+- **A floating panel.** A static page that opens as an always-on-top window (Document Picture-in-Picture) to sit beside the video, with the answers, the suggested questions, the transcript so far and the block summaries.
 
 ## Results
 
@@ -54,20 +55,22 @@ flowchart LR
     S --> C["Chunker (~250 tokens)"]
     C -->|ChunkCreated| I["ChunkIndexer: embedding"]
     C -->|ChunkCreated| B["BlockSummaryTrigger"]
+    C -->|ChunkCreated| SG["QuestionSuggester: structured output"]
     I --> E[("chunk_embedding (pgvector)")]
     Q["POST /lectures/{id}/questions"] -->|"position fixed at the question"| G["AnswerGenerator"]
     G -->|"search up to that position + recent speech"| E
     G -->|"numbered spans [C1], [C2]"| M["Chat model"]
     M -->|"token, citations, done (SSE)"| P["Floating panel"]
     B -->|"summary (SSE)"| P
+    SG -->|"suggestion (SSE)"| P
 ```
 
-- **Modular monolith** with Spring Modulith: `lecture`, `simulator`, `transcription`, `ingestion`, `retrieval`, `summary` and `qa` talk through public APIs and events, and a test fails the build on a boundary violation.
+- **Modular monolith** with Spring Modulith: `lecture`, `simulator`, `transcription`, `ingestion`, `retrieval`, `summary`, `suggestion` and `qa` talk through public APIs and events, and a test fails the build on a boundary violation.
 - **Own pgvector tables instead of a generic vector store**, so the search is exact and filtered by lecture and by the lecture clock (`end_ms <= asked_at_ms`) in plain SQL ([ADR 0004](docs/adr/0004-own-chunk-tables.md), [ADR 0009](docs/adr/0009-exact-search-per-lecture.md)).
 - **Recent speech as an extra candidate**: what was said after the last indexed chunk is searched too, so a question about the last 30 seconds is answered.
 - **"Not covered yet" decided in two steps**: a distance threshold drops questions far from the lecture with no chat call; for the rest, the model replies with a marker that is never streamed. Measurements showed that no threshold alone can tell "covered" from "said in two minutes" ([ADR 0011](docs/adr/0011-model-decides-not-covered.md)).
 - **No model call inside a database transaction**: asynchronous event listeners and the answer generator hold no connection while the model works.
-- **Idempotent, asynchronous events** with Spring Modulith's JDBC event registry: an event delivered twice never creates a second embedding or summary.
+- **Idempotent, asynchronous events** with Spring Modulith's JDBC event registry: an event delivered twice never creates a second embedding, summary or round of suggested questions.
 - **Tests with no network**: Testcontainers for Postgres, deterministic stub models (a word-hashing embedding model, a scripted chat model and a scripted transcription model) for 100+ tests; the evaluation is the only test that calls OpenAI, on demand.
 
 Every decision has a short record in [`docs/adr/`](docs/adr/); the full design is in [`docs/architecture.md`](docs/architecture.md).
@@ -106,7 +109,7 @@ Then open <http://localhost:8080/panel/>:
 1. Open the [lecture video](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/resources/15773-sp24-lecture-6-version-2_mp4/) in a Chrome or Edge tab, at its start.
 2. In the panel, press "Fill in the MIT example" (or give your lecture's title and, optionally, its topic, its technical terms and the video's link, which the citations use to open the video at their minute), keep "a browser tab" and press "Start listening".
 3. In the share dialog, pick the video's tab and keep "Also share tab audio" on. The floating panel opens; if the browser asks for a click first, press "Open the floating panel".
-4. Play the video at normal speed: the minutes in the answers count the audio heard, so a pause or a jump shifts them. Ads playing in the tab are heard too: they shift the minutes the same way and add their text to the transcript, so prefer a video without ads. The level meter shows the sound arriving, and the Transcript tab shows what was heard. Ask questions as the lecture goes on; "Stop" ends the lecture.
+4. Play the video at normal speed: the minutes in the answers count the audio heard, so a pause or a jump shifts them. Ads playing in the tab are heard too: they shift the minutes the same way and add their text to the transcript, so prefer a video without ads. The level meter shows the sound arriving, and the Transcript tab shows what was heard. Ask questions as the lecture goes on; after every 3 minutes, suggested questions pop up and stay in the Suggestions tab. "Stop" ends the lecture.
 
 **Replayed from the captions**, with no transcription cost:
 
